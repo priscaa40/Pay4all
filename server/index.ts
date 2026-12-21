@@ -59,6 +59,7 @@ import {
   sandboxSetSpendingLimit,
   sandboxSimulateBadPrice,
   sandboxSimulateDue,
+  sandboxTopUpCustomer,
   sandboxTransferToVault,
   sandboxVoidInvoice,
   saveLiveOverlay,
@@ -688,11 +689,16 @@ app.post("/api/workspace", async (req, res) => {
       tax: String(req.body?.wallets?.tax || req.body?.taxWallet || "").trim(),
       partner: String(req.body?.wallets?.partner || req.body?.partnerWallet || "").trim(),
     };
+    const shares = parseSharePercents({
+      main: req.body?.shares?.main ?? req.body?.mainPct,
+      tax: req.body?.shares?.tax ?? req.body?.taxPct,
+      partner: req.body?.shares?.partner ?? req.body?.partnerPct,
+    });
     const rules = splitRulesFromBody({
       rules: [
-        { label: "MAIN", recipient: wallets.main, bps: Math.round(Number(req.body?.shares?.main ?? req.body?.mainPct) * 100) },
-        { label: "TAX", recipient: wallets.tax, bps: Math.round(Number(req.body?.shares?.tax ?? req.body?.taxPct) * 100) },
-        { label: "PARTNER", recipient: wallets.partner, bps: Math.round(Number(req.body?.shares?.partner ?? req.body?.partnerPct) * 100) },
+        { label: "MAIN", recipient: wallets.main, bps: shares.main * 100 },
+        { label: "TAX", recipient: wallets.tax, bps: shares.tax * 100 },
+        { label: "PARTNER", recipient: wallets.partner, bps: shares.partner * 100 },
       ],
     });
     if (!writeEnabled) {
@@ -882,6 +888,31 @@ app.post("/api/checkout/:token/pay", async (req, res) => {
   }
 });
 
+app.post("/api/checkout/:token/topup", async (req, res) => {
+  if (!rateLimitWrites(req, res)) return;
+  try {
+    if (writeEnabled) {
+      res.status(400).json({ error: "Top up test wallet is only available in practice mode." });
+      return;
+    }
+    const found = lookupCheckout(req.params.token);
+    if (!found) {
+      res.status(404).json({ error: "This checkout link is no longer available." });
+      return;
+    }
+    const live = await loadLiveState();
+    sandboxTopUpCustomer(found.session);
+    res.json(
+      sandboxResponse({
+        checkout: checkoutPayload(live, found.session, found.invoice, found.link),
+        message: "Added 10,000 test XLM to the Test Customer Wallet.",
+      })
+    );
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
 app.post("/api/sandbox/reset", (req, res) => {
   if (writeEnabled) {
     res.status(400).json({ error: "This workspace is already connected to live accounts." });
@@ -1003,7 +1034,7 @@ app.post("/api/invoices", async (req, res) => {
         sandboxResponse({
           invoice,
           checkoutToken: invoice.checkoutToken,
-          checkoutPath: `/checkout/${invoice.checkoutToken}`,
+          checkoutPath: `/pay/${invoice.checkoutToken}`,
           message: `Invoice #${invoice.id} is ready to share.`,
         })
       );
@@ -1061,7 +1092,7 @@ app.post("/api/invoices", async (req, res) => {
         paid: false,
       },
       checkoutToken,
-      checkoutPath: `/checkout/${checkoutToken}`,
+      checkoutPath: `/pay/${checkoutToken}`,
     });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
@@ -1632,7 +1663,7 @@ app.post("/api/links", async (req, res) => {
         sandboxResponse({
           link,
           checkoutToken: link.checkoutToken,
-          checkoutPath: `/checkout/${link.checkoutToken}`,
+          checkoutPath: `/pay/${link.checkoutToken}`,
           message: "Payment link is ready to share.",
         })
       );
