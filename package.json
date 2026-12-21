@@ -1,0 +1,40 @@
+{
+  "name": "pay4all",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Pay4All — invoices, automatic payment splits, price safety checks, recurring payouts, and emergency freeze on Stellar Testnet",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/priscaa40/Pay4all.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "contracts:test": "cargo test",
+    "contracts:build": "stellar contract build",
+    "deploy:testnet": "tsx scripts/deploy-testnet.ts",
+    "verify:testnet": "tsx scripts/verify-testnet.ts",
+    "server": "tsx server/index.ts",
+    "web:dev": "npm --prefix web run dev",
+    "web:build": "npm --prefix web run build",
+    "build": "npm install --prefix web && npm --prefix web run build && tsc -p tsconfig.server.json",
+    "start": "node server-dist/index.js",
+    "demo": "concurrently -n API,WEB -c cyan,green \"npm run server\" \"npm run web:dev\""
+  },
+  "dependencies": {
+    "@noble/post-quantum": "^0.8.0",
+    "@stellar/stellar-sdk": "^17.5.0",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "typescript": "^5.7.3"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.12.0",
+    "concurrently": "^9.1.2",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,14 @@
+# Secrets & local env
+.env
+.env.*
+!.env.example
+
+# Build artifacts
+target/
+node_modules/
+web/node_modules/
+web/dist/
+
+# Logs & OS
+*.log
+.DS_Store
