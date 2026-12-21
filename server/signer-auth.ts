@@ -80,6 +80,20 @@ export async function verifyOwnerSignature(input: {
   return token;
 }
 
+export function issueProof(): string {
+  prune();
+  const token = randomBytes(32).toString("hex");
+  proofs.set(token, { expires: Date.now() + PROOF_TTL_MS });
+  return token;
+}
+
+export function consumeChallenge(challengeId: string): Buffer | null {
+  const challenge = challenges.get(challengeId);
+  challenges.delete(challengeId);
+  if (!challenge || challenge.expires < Date.now()) return null;
+  return challenge.bytes;
+}
+
 export function hasLiveProof(token: string | undefined): boolean {
   if (!token) return false;
   prune();

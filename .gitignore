@@ -8,6 +8,8 @@ target/
 node_modules/
 web/node_modules/
 web/dist/
+server-dist/
+public/
 
 # Logs & OS
 *.log

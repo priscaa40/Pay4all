@@ -71,6 +71,15 @@ export function IconSearch(props: IconProps) {
   );
 }
 
+export function IconSettings(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="3.1" stroke="currentColor" strokeWidth="1.7" />
+      <path d="M12 3.6v2.1M12 18.3v2.1M4.9 7.1l1.8 1M17.3 15.9l1.8 1M4.9 16.9l1.8-1M17.3 8.1l1.8-1" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+    </Svg>
+  );
+}
+
 export function IconFace(props: IconProps) {
   return (
     <Svg {...props}>
