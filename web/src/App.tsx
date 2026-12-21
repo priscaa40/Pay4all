@@ -929,10 +929,7 @@ function MerchantApp({ path }: { path: string }) {
           <section className="hero">
             <div className="hero-copy">
               <h1>Get paid in XLM. Split every payment automatically.</h1>
-              <p className="lede">
-                Customers pay and settle in XLM on Stellar. You send an invoice, they pay, and the money is shared across
-                your business, tax, and partner wallets.
-              </p>
+              <p className="lede">Customers pay and settle in XLM on Stellar.</p>
               <div className="hero-actions">
                 {workspace ? (
                   <button className="btn primary" type="button" onClick={() => navigate(workspace.setupComplete ? "/home" : "/setup")}>
@@ -954,7 +951,6 @@ function MerchantApp({ path }: { path: string }) {
               <p className="eyebrow">Example invoice</p>
               <h2>Invoice #1042 · Ada</h2>
               <p className="preview-amount">120.00 USD · 659.34 XLM</p>
-              <p className="lede">Customer pays in XLM on Stellar. Pay4All then splits the payment.</p>
               <div className="split-bar" aria-label="Example split">
                 <i className="biz" style={{ width: "70%" }} />
                 <i className="tax" style={{ width: "20%" }} />
@@ -972,9 +968,9 @@ function MerchantApp({ path }: { path: string }) {
             <h2 className="section-title">How it works</h2>
             <div className="flow-steps">
               {[
-                ["1", "Create invoice", "Add a customer, amount, and optional due date."],
-                ["2", "Customer pays in XLM", "They open a private checkout page and pay in XLM on Stellar."],
-                ["3", "Money splits automatically", "The payment is shared into your business, tax, and partner wallets."],
+                ["1", "Create an invoice", "Add a customer and amount."],
+                ["2", "Customer pays XLM", "They settle the invoice in XLM."],
+                ["3", "Money splits automatically", "Each share goes to its wallet."],
               ].map(([step, title, copy], index) => (
                 <article className="glass feature-card flow-card" key={step}>
                   <span className="badge blue">{step}</span>
@@ -990,59 +986,58 @@ function MerchantApp({ path }: { path: string }) {
             <h2 className="section-title">What you get</h2>
             <div className="feature-layout">
               <article className="glass feature-card featured">
-                <p className="eyebrow">Featured</p>
-                <h3>Automatic revenue splits</h3>
-                <p>
-                  Every paid invoice is shared at once. You choose the business, tax, and partner percentages, and Pay4All
-                  sends each share to the matching wallet.
-                </p>
+                <h3>Automatic splits</h3>
+                <p>Paid invoices split across your wallets at once.</p>
+                <div className="split-bar" aria-label="Example 70 20 10 split">
+                  <i className="biz" style={{ width: "70%" }} />
+                  <i className="tax" style={{ width: "20%" }} />
+                  <i className="partner" style={{ width: "10%" }} />
+                </div>
+                <ul className="preview-split">
+                  <li><span>Business</span><b>70%</b></li>
+                  <li><span>Tax</span><b>20%</b></li>
+                  <li><span>Partner</span><b>10%</b></li>
+                </ul>
               </article>
               <div className="feature-stack">
                 <article className="glass feature-card">
-                  <h3>3-source price protection</h3>
-                  <p>Pay4All checks three live XLM prices before money moves. If a price looks wrong, checkout pauses.</p>
+                  <h3>Price protection</h3>
+                  <p>Three live prices are checked before money moves.</p>
                 </article>
                 <article className="glass feature-card">
-                  <h3>Face ID passkeys</h3>
-                  <p>Open your workspace with Face ID or a fingerprint. No password to remember.</p>
+                  <h3>Face ID</h3>
+                  <p>Open your workspace with Face ID or fingerprint.</p>
                 </article>
                 <article className="glass feature-card">
                   <h3>Emergency freeze</h3>
-                  <p>Freeze payouts and settings if a device goes missing. Customers can still pay open invoices.</p>
+                  <p>Pause payouts if a device goes missing.</p>
                 </article>
               </div>
             </div>
           </section>
 
           <section className="benefit-grid" id="benefits">
-            <h2 className="section-title">Built for both sides of the payment</h2>
+            <h2 className="section-title">Merchants and customers</h2>
             <article className="glass feature-card">
-              <p className="eyebrow">Merchants</p>
-              <h3>Keep business money organized</h3>
+              <h3>Merchants</h3>
               <ul className="plain-list">
-                <li>Send invoices with a private checkout link and QR code.</li>
-                <li>Split each payment without moving money by hand.</li>
-                <li>Schedule daily, weekly, or monthly payouts from a vault.</li>
-                <li>Pause payments if a price source looks wrong.</li>
+                <li>Private invoice checkout links</li>
+                <li>Split each payment automatically</li>
+                <li>Scheduled vault payout plans</li>
               </ul>
             </article>
             <article className="glass feature-card">
-              <p className="eyebrow">Customers</p>
-              <h3>Pay a clear XLM total</h3>
+              <h3>Customers</h3>
               <ul className="plain-list">
-                <li>See the local amount and the exact XLM due.</li>
-                <li>Pay and settle in XLM on Stellar.</li>
-                <li>Use a private checkout page with a QR code.</li>
-                <li>Save or print a receipt after payment.</li>
+                <li>Clear local and XLM totals</li>
+                <li>Pay and settle on Stellar</li>
+                <li>Save or print receipts</li>
               </ul>
             </article>
           </section>
 
           <section className="cta-strip glass">
-            <div>
-              <h2>Ready to send your first invoice?</h2>
-              <p className="lede">Create a workspace, add your wallets, and share a checkout link.</p>
-            </div>
+            <h2>Ready to send your first invoice?</h2>
             {workspace ? (
               <button className="btn primary" type="button" onClick={() => navigate(workspace.setupComplete ? "/home" : "/setup")}>
                 Back to Dashboard
