@@ -1,3 +1,5 @@
+export type Currency = "USD" | "GBP" | "EUR" | "NGN";
+
 export interface SplitRule {
   label: string;
   recipient: string;
@@ -15,6 +17,12 @@ export interface Invoice {
   checkoutToken?: string;
   paidAt?: string;
   sandbox?: boolean;
+  status?: "open" | "paid" | "voided" | "refunded";
+  currency?: Currency;
+  localAmount?: string;
+  dueAt?: string;
+  splitRules?: SplitRule[];
+  allocations?: { main: string; tax: string; partner: string };
 }
 
 export interface RecurringPayout {
@@ -27,7 +35,32 @@ export interface RecurringPayout {
   next_due_at: string;
   executions: number;
   active: boolean;
+  paused?: boolean;
   sandbox?: boolean;
+}
+
+export interface PaymentLink {
+  id: string;
+  title: string;
+  amount: string;
+  currency: Currency;
+  localAmount: string;
+  checkoutToken: string;
+  payments: number;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface SavedCustomer {
+  name: string;
+  totalPaid: string;
+  payments: number;
+  lastPaidAt?: string;
+}
+
+export interface PayoutContact {
+  name: string;
+  wallet: string;
 }
 
 export interface FeedReading {
@@ -80,9 +113,17 @@ export interface AppState {
   practiceWallets?: Record<string, string>;
   businessName?: string;
   setupComplete?: boolean;
+  activity?: ActivityItem[];
+  paymentLinks?: PaymentLink[];
+  customers?: SavedCustomer[];
+  payoutContacts?: PayoutContact[];
+  recoveryKey?: string;
+  spendingLimit?: string;
+  quotes?: { xlmUsd: number; currencyHint: string };
+  lastBalanceDelta?: Record<string, string>;
 }
 
-export type ViewId = "home" | "invoices" | "protection" | "payouts" | "security" | "activity" | "settings";
+export type ViewId = "home" | "invoices" | "payouts" | "safety" | "settings";
 
 export interface WorkspaceWallets {
   main: string;
@@ -101,6 +142,7 @@ export interface WorkspaceSession {
   wallets: WorkspaceWallets;
   shares: { main: number; tax: number; partner: number };
   createdAt: string;
+  recoveryKey?: string;
 }
 
 export interface ActivityItem {
@@ -118,16 +160,25 @@ export interface CheckoutView {
   invoice: Invoice;
   paid: boolean;
   amount: string;
-  splitRules: SplitRule[];
-  wallets: WorkspaceWallets | null;
+  currency?: Currency;
+  localAmount?: string;
+  xlmUsd?: number;
+  kind?: "invoice" | "link";
   receipt: {
     invoiceId: string;
     customer: string;
     amount: string;
     paidAt?: string;
-    allocations: { main: string; tax: string; partner: string };
-    rules: SplitRule[];
+    currency?: Currency;
+    localAmount?: string;
+    businessName?: string;
   } | null;
   frozen: boolean;
   protectionPaused: boolean;
+  voided?: boolean;
+  refunded?: boolean;
+  expired?: boolean;
+  message?: string;
+  customerBalance?: string;
+  practiceMode?: boolean;
 }

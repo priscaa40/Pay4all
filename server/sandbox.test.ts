@@ -2,17 +2,36 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   applySandbox,
+  checkoutPayload,
   createSandboxSession,
+  csvReport,
+  sandboxCancelRecurring,
   sandboxCreateInvoice,
+  sandboxCreateLink,
+  sandboxCreateRecurring,
+  sandboxExecuteRecurring,
+  sandboxFillVault,
+  sandboxFreeze,
   sandboxPayInvoice,
+  sandboxPayLink,
+  sandboxRecover,
+  sandboxRefundInvoice,
   sandboxSaveWorkspace,
+  sandboxSetSpendingLimit,
+  sandboxSimulateDue,
+  sandboxTransferToVault,
+  sandboxVoidInvoice,
   splitAmount,
   type LiveState,
 } from "./sandbox.js";
+import { isStellarAddress } from "./validate.js";
+
+process.env.PAY4ALL_STORE_PATH = `/tmp/pay4all-test-${process.pid}.json`;
 
 const MAIN = "GDTV4UQMXZIF6PZ2G7454A2ADRX4T7RE4DTFRCUHOJUYOMZTJRPKVEVB";
 const TAX = "GDAPESGGIBQLS3GKFRAHFLHH34LXRA6UBLTPOWKTRF7ZPIMIOAF24MSP";
 const PARTNER = "GCNX37NS3AICC6USQBTOSOKXO54GOQUEMWXGZYQAY7DLDAUIMJU7OQ3A";
+const CONTRACTOR = "GBL3MEKPD37ZARZCEFU7BDMB7N6CJLDYBK7AYDVCXTWFNIYOTKZ4HGPS";
 
 function liveFixture(): LiveState {
   return {
@@ -26,7 +45,7 @@ function liveFixture(): LiveState {
       mainWallet: MAIN,
       taxWallet: TAX,
       partnerWallet: PARTNER,
-      contractorWallet: "GBL3MEKPD37ZARZCEFU7BDMB7N6CJLDYBK7AYDVCXTWFNIYOTKZ4HGPS",
+      contractorWallet: CONTRACTOR,
     },
     balances: {
       main: "100000000000",
@@ -59,43 +78,37 @@ function liveFixture(): LiveState {
       reason: "OK",
       readings: [],
     },
-    invoices: [
-      {
-        id: "1001",
-        customer: "Demo",
-        memo_note: "Demo",
-        amount: "1000000000",
-        paid: true,
-        muxedAddress: "WDEMO",
-        settled_median_price: "0",
-      },
-    ],
-    recurring: [
-      {
-        id: "1",
-        label: "PAYROLL",
-        recipient: MAIN,
-        amount: "250000000",
-        interval_secs: "60",
-        next_due_at: "0",
-        executions: 1,
-        active: true,
-      },
-    ],
+    invoices: [],
+    recurring: [],
     passkey: null,
-    verifiedTransactions: {
-      createInvoice1001: { hash: "abc", url: "https://example.com", feeSponsored: true, detail: "demo" },
-    },
+    verifiedTransactions: {},
     liveOnline: true,
   };
 }
 
-test("new sandbox workspaces start empty", () => {
+function readySession() {
+  const live = liveFixture();
+  const session = createSandboxSession();
+  sandboxSaveWorkspace(live, session, {
+    businessName: "Northstar",
+    wallets: { main: MAIN, tax: TAX, partner: PARTNER },
+    rules: [
+      { label: "MAIN", recipient: MAIN, bps: 7000 },
+      { label: "TAX", recipient: TAX, bps: 2000 },
+      { label: "PARTNER", recipient: PARTNER, bps: 1000 },
+    ],
+  });
+  return { live, session };
+}
+
+test("new sandbox workspaces start empty with practice balances", () => {
   const session = createSandboxSession();
   const view = applySandbox(liveFixture(), session);
   assert.equal(view.invoices.length, 0);
   assert.equal(view.recurring.length, 0);
   assert.equal(view.balances.main, "0");
+  assert.equal(view.balances.vault, "5000000000");
+  assert.equal(view.balances.customer, "10000000000");
   assert.equal(view.status.total_settled_volume, "0");
   assert.deepEqual(view.verifiedTransactions, {});
 });
@@ -122,4 +135,144 @@ test("receipts use the workspace percentages and wallets", () => {
   const view = applySandbox(live, session);
   assert.equal(view.splitRules[0].bps, 6000);
   assert.equal(view.accounts.mainWallet, MAIN);
+  assert.ok(session.recoveryKey.startsWith("P4A-"));
+});
+
+test("customer checkout payload hides split wallets", () => {
+  const { live, session } = readySession();
+  const invoice = sandboxCreateInvoice(live, session, { customer: "Ada", amountXlm: 20, memoNote: "Call" });
+  const payload = checkoutPayload(live, session, invoice);
+  assert.equal("splitRules" in payload, false);
+  assert.equal("wallets" in payload, false);
+  assert.equal(payload.businessName, "Northstar");
+});
+
+test("voided invoices cannot be paid and refunds reverse balances", () => {
+  const { live, session } = readySession();
+  const open = sandboxCreateInvoice(live, session, { customer: "Ada", amountXlm: 10, memoNote: "Open" });
+  sandboxVoidInvoice(session, open.id);
+  assert.throws(() => sandboxPayInvoice(live, session, open.id), /cancelled/);
+
+  const paid = sandboxCreateInvoice(live, session, { customer: "Bea", amountXlm: 10, memoNote: "Paid" });
+  sandboxPayInvoice(live, session, paid.id);
+  const afterPay = session.books.customer;
+  sandboxRefundInvoice(session, paid.id);
+  assert.equal(paid.status, "refunded");
+  assert.equal(session.books.main, 0n);
+  assert.ok(session.books.customer > afterPay);
+});
+
+test("payouts draw from the vault and refuse when short", () => {
+  const { live, session } = readySession();
+  const schedule = sandboxCreateRecurring(live, session, {
+    label: "Rent",
+    amountXlm: 600,
+    intervalSecs: 86400,
+    recipient: CONTRACTOR,
+    cadence: "daily",
+  });
+  sandboxSimulateDue(session, schedule.id);
+  assert.throws(() => sandboxExecuteRecurring(live, session, schedule.id, { confirmOverLimit: true }), /Payout Vault has/);
+  sandboxFillVault(session, 500);
+  const sent = sandboxExecuteRecurring(live, session, schedule.id, { confirmOverLimit: true });
+  assert.equal(sent.executions, 1);
+  assert.equal(session.recipientBooks[CONTRACTOR], 6_000_000_000n);
+});
+
+test("transfer from business wallet funds the vault", () => {
+  const { live, session } = readySession();
+  const invoice = sandboxCreateInvoice(live, session, { customer: "Ada", amountXlm: 100, memoNote: "Design" });
+  sandboxPayInvoice(live, session, invoice.id);
+  const before = session.books.vault;
+  sandboxTransferToVault(session, 10);
+  assert.equal(session.books.vault, before + 100_000_000n);
+});
+
+test("recovery requires the saved key and freeze still allows invoice payment", () => {
+  const { live, session } = readySession();
+  sandboxFreeze(live, session, "LOSTKEY");
+  const invoice = sandboxCreateInvoice(live, session, { customer: "Ada", amountXlm: 12, memoNote: "Keep paying" });
+  const paid = sandboxPayInvoice(live, session, invoice.id);
+  assert.equal(paid.settled, true);
+  assert.throws(() => sandboxRecover(live, session, "WRONG-KEY"), /recovery key/);
+  sandboxRecover(live, session, session.recoveryKey);
+  assert.equal(session.frozen, false);
+});
+
+test("split validation rejects zero shares and duplicate wallets", () => {
+  const live = liveFixture();
+  const session = createSandboxSession();
+  assert.throws(
+    () =>
+      sandboxSaveWorkspace(live, session, {
+        businessName: "Northstar",
+        wallets: { main: MAIN, tax: MAIN, partner: PARTNER },
+        rules: [
+          { label: "MAIN", recipient: MAIN, bps: 7000 },
+          { label: "TAX", recipient: MAIN, bps: 2000 },
+          { label: "PARTNER", recipient: PARTNER, bps: 1000 },
+        ],
+      }),
+    /different/
+  );
+  assert.throws(
+    () =>
+      sandboxSaveWorkspace(live, session, {
+        businessName: "Northstar",
+        wallets: { main: MAIN, tax: TAX, partner: PARTNER },
+        rules: [
+          { label: "MAIN", recipient: MAIN, bps: 8000 },
+          { label: "TAX", recipient: TAX, bps: 2000 },
+          { label: "PARTNER", recipient: PARTNER, bps: 0 },
+        ],
+      }),
+    /greater than 0/
+  );
+  assert.equal(isStellarAddress(MAIN), true);
+  assert.equal(isStellarAddress("GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"), true);
+  assert.equal(isStellarAddress("GNOTAVALIDADDRESS"), false);
+});
+
+test("reusable links can be paid more than once and CSV export includes invoices", () => {
+  const { live, session } = readySession();
+  const link = sandboxCreateLink(live, session, { title: "1-Hour Consultation", localAmount: 50, currency: "USD" });
+  const first = sandboxPayLink(live, session, link.id, "Ada");
+  const second = sandboxPayLink(live, session, link.id, "Bea");
+  assert.equal(first.settled, true);
+  assert.equal(second.settled, true);
+  assert.equal(link.payments, 2);
+  const invoice = sandboxCreateInvoice(live, session, {
+    customer: "Cara",
+    localAmount: 25,
+    currency: "USD",
+    memoNote: "Design",
+  });
+  sandboxPayInvoice(live, session, invoice.id);
+  const csv = csvReport(session);
+  assert.match(csv, /invoice/);
+  assert.match(csv, /Cara/);
+});
+
+test("payout spending limit requires confirmation and cancelled payouts stay inactive", () => {
+  const { live, session } = readySession();
+  sandboxSetSpendingLimit(session, 20);
+  const schedule = sandboxCreateRecurring(live, session, {
+    label: "Bonus",
+    amountXlm: 25,
+    intervalSecs: 86400,
+    recipient: CONTRACTOR,
+    cadence: "daily",
+  });
+  sandboxSimulateDue(session, schedule.id);
+  assert.throws(() => sandboxExecuteRecurring(live, session, schedule.id), /single-payout limit/);
+  const sent = sandboxExecuteRecurring(live, session, schedule.id, { confirmOverLimit: true });
+  assert.equal(sent.executions, 1);
+  sandboxCancelRecurring(session, schedule.id);
+  assert.equal(schedule.active, false);
+});
+
+test("practice price feeds use a realistic XLM dollar range", () => {
+  const view = applySandbox(liveFixture(), createSandboxSession());
+  const usd = Number(view.oracleHealth.median_price) / 1e14;
+  assert.ok(usd > 0.12 && usd < 0.25);
 });
