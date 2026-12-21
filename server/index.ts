@@ -1,5 +1,6 @@
 import "dotenv/config";
 import express from "express";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
@@ -85,6 +86,8 @@ import {
 } from "./signer-auth.js";
 import { verifyWebAuthnAssertion } from "./webauthn.js";
 import { requestIsConfiguredOwner } from "./owner-auth.js";
+// @ts-expect-error Cursor identity helper ships as JavaScript without a declaration file.
+import { getIdentity } from "../cursor/identity.js";
 
 function resolveRoot(): string {
   const starts = [process.cwd(), import.meta.dirname, resolve(import.meta.dirname, "..")];
@@ -115,23 +118,83 @@ const writeEnabled = signingKeysReady && Boolean(ownerPublicKey);
 
 const app = express();
 app.disable("x-powered-by");
-app.use((req, _res, next) => {
-  if (req.path === "/api" || req.path === "/api/index") {
-    const raw =
-      req.headers["x-invoke-path"] ||
-      req.headers["x-forwarded-uri"] ||
-      req.headers["x-matched-path"] ||
-      req.headers["x-vercel-original-path"];
-    const original = Array.isArray(raw) ? raw[0] : raw;
-    if (typeof original === "string" && original.startsWith("/") && original !== req.path) {
-      const queryIndex = req.url.indexOf("?");
-      const query = queryIndex >= 0 ? req.url.slice(queryIndex) : "";
-      req.url = original.includes("?") ? original : `${original}${query}`;
-    }
-  }
-  next();
-});
 app.use(express.json({ limit: "32kb" }));
+
+const SESSION_COOKIE = "pay4all_session";
+
+type SessionRequest = express.Request & { pay4allSessionId?: string | null };
+
+function hostIdentityHeaderPresent(req: express.Request): boolean {
+  const v2 = req.headers["x-cursor-identity-v2"];
+  const v1 = req.headers["x-cursor-identity"];
+  return Boolean((typeof v2 === "string" && v2.trim()) || (typeof v1 === "string" && v1.trim()));
+}
+
+function readCookie(req: express.Request, name: string): string | null {
+  const raw = String(req.headers.cookie || "");
+  for (const part of raw.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return decodeURIComponent(rest.join("=") || "");
+  }
+  return null;
+}
+
+function cookieSecure(req: express.Request): boolean {
+  return Boolean(req.secure || process.env.VERCEL);
+}
+
+function setSessionCookie(req: express.Request, res: express.Response, id: string) {
+  const parts = [
+    `${SESSION_COOKIE}=${id}`,
+    "HttpOnly",
+    "SameSite=Lax",
+    "Path=/",
+  ];
+  if (cookieSecure(req)) parts.push("Secure");
+  res.append("Set-Cookie", parts.join("; "));
+}
+
+function mintPublicSessionId(): string {
+  return randomBytes(32).toString("hex");
+}
+
+function viewerSessionId(identity: { userId?: number; sub?: string }): string | null {
+  if (identity.userId) return normalizeSessionId(`viewer-${identity.userId}`);
+  const sub = String(identity.sub || "").trim();
+  if (!sub) return null;
+  return normalizeSessionId(`viewer-${createHash("sha256").update(sub).digest("hex").slice(0, 32)}`);
+}
+
+async function bindWorkspaceSession(req: express.Request, res: express.Response): Promise<string | null> {
+  if (hostIdentityHeaderPresent(req)) {
+    const identity = (await getIdentity(req)) as { verified?: boolean; userId?: number; sub?: string };
+    if (!identity?.verified) return null;
+    return viewerSessionId(identity);
+  }
+  const existing = readCookie(req, SESSION_COOKIE);
+  if (existing && /^[0-9a-f]{64}$/.test(existing)) return existing;
+  const created = mintPublicSessionId();
+  setSessionCookie(req, res, created);
+  return created;
+}
+
+app.use(async (req, res, next) => {
+  if (!req.path.startsWith("/api")) {
+    next();
+    return;
+  }
+  try {
+    const sessionId = await bindWorkspaceSession(req, res);
+    (req as SessionRequest).pay4allSessionId = sessionId;
+    if (hostIdentityHeaderPresent(req) && !sessionId) {
+      res.status(401).json({ error: "Sign in to open this workspace." });
+      return;
+    }
+    next();
+  } catch {
+    res.status(401).json({ error: "Sign in to open this workspace." });
+  }
+});
 
 function isLiveWritePath(path: string): boolean {
   return (
@@ -178,7 +241,7 @@ const writeHits = new Map<string, { count: number; resetAt: number }>();
 const readHits = new Map<string, { count: number; resetAt: number }>();
 
 function clientKey(req: express.Request): string {
-  return String(req.headers["x-pay4all-session"] || req.ip || "anon");
+  return String((req as SessionRequest).pay4allSessionId || req.ip || "anon");
 }
 
 function rateLimitWrites(req: express.Request, res: express.Response): boolean {
@@ -214,7 +277,7 @@ function rateLimitReads(req: express.Request, res: express.Response): boolean {
 }
 
 function sessionIdFrom(req: express.Request): string | null {
-  return normalizeSessionId(req.headers["x-pay4all-session"]);
+  return normalizeSessionId((req as SessionRequest).pay4allSessionId);
 }
 
 function requireSessionId(req: express.Request, res: express.Response): string | null {
@@ -764,6 +827,10 @@ app.get("/api/checkout/:token", async (req, res) => {
 app.post("/api/checkout/:token/pay", async (req, res) => {
   if (!rateLimitWrites(req, res)) return;
   try {
+    if (writeEnabled) {
+      res.status(403).json({ error: "Public checkout cannot authorize live payments." });
+      return;
+    }
     const found = lookupCheckout(req.params.token);
     const live = await loadLiveState();
     if (found) {
@@ -809,40 +876,7 @@ app.post("/api/checkout/:token/pay", async (req, res) => {
       );
       return;
     }
-    const hit = lookupLiveCheckout(req.params.token);
-    if (!hit || !writeEnabled) {
-      res.status(404).json({ error: "This checkout link is no longer available." });
-      return;
-    }
-    const overlay = getLiveOverlay(hit.sessionId);
-    const meta = overlay.invoiceMeta[hit.invoiceId] || {};
-    if (meta.status === "voided") {
-      res.status(400).json({ error: "This invoice was cancelled, so it can no longer be paid." });
-      return;
-    }
-    const current = await loadLiveState(true);
-    if (current.status.circuit_broken || !current.oracleHealth.healthy) {
-      res.status(400).json({ error: "Price safety is paused, so payment is on hold." });
-      return;
-    }
-    const muxed = buildMuxedContractAddress(ROUTER_ID, BigInt(hit.invoiceId));
-    const tx = await invokeContract({
-      contractId: ROUTER_ID,
-      method: "pay_invoice",
-      args: [scAddress(payerKp!.publicKey()), muxed.scVal],
-      signer: payerKp!,
-      sponsor: sponsorKp!,
-    });
-    liveCache = null;
-    logLiveActivity(overlay, `Invoice #${hit.invoiceId} paid`, "Customer payment received.", "ok");
-    const checkout = await liveCheckoutPayload(req.params.token);
-    res.json({
-      hash: tx.hash,
-      url: explorerTxUrl(tx.hash),
-      feeSponsored: tx.feeSponsored,
-      checkout,
-      message: `Payment received by ${overlay.businessName || "the business"}.`,
-    });
+    res.status(404).json({ error: "This checkout link is no longer available." });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
   }
@@ -1446,6 +1480,20 @@ app.post("/api/passkey/verify", async (req, res) => {
   } catch {
     res.status(401).json({ error: "Face ID or fingerprint could not be confirmed." });
   }
+});
+
+app.post("/api/session/reset", (req, res) => {
+  if (!rateLimitWrites(req, res)) return;
+  if (hostIdentityHeaderPresent(req)) {
+    const sessionId = sessionIdFrom(req);
+    if (sessionId && !writeEnabled) resetSandboxSession(sessionId);
+    res.json({ ok: true });
+    return;
+  }
+  const created = mintPublicSessionId();
+  setSessionCookie(req, res, created);
+  (req as SessionRequest).pay4allSessionId = created;
+  res.json({ ok: true });
 });
 
 app.get("/api/session", (req, res) => {

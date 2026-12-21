@@ -16,7 +16,7 @@ export async function api(path: string, options: RequestInit = {}) {
   if (options.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(path, { ...options, headers });
+  const response = await fetch(path, { ...options, headers, credentials: "include" });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || "Something went wrong. Please try again.");
   return data;
@@ -27,7 +27,7 @@ export async function downloadCsv() {
   headers.set("x-pay4all-session", getApiSessionId());
   const proof = loadProof();
   if (proof) headers.set("x-pay4all-proof", proof);
-  const response = await fetch("/api/export.csv", { headers });
+  const response = await fetch("/api/export.csv", { headers, credentials: "include" });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
     throw new Error(data.error || "Could not export the report.");

@@ -43,11 +43,22 @@ function stopServer(child: ChildProcess) {
   }
 }
 
+const cookieJars = new Map<string, string>();
+
+function rememberCookie(session: string, res: Response) {
+  const cookies = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [];
+  const match = cookies.find((value) => value.startsWith("pay4all_session="));
+  if (match) cookieJars.set(session, match.split(";")[0]);
+}
+
 async function api(port: number, path: string, session: string, init: RequestInit = {}) {
   const headers = new Headers(init.headers || {});
   headers.set("x-pay4all-session", session);
+  const cookie = cookieJars.get(session);
+  if (cookie) headers.set("cookie", cookie);
   if (init.body && !headers.has("content-type")) headers.set("content-type", "application/json");
   const res = await fetch(`http://127.0.0.1:${port}${path}`, { ...init, headers });
+  rememberCookie(session, res);
   const data = await res.json().catch(() => ({}));
   return { res, data };
 }
@@ -137,7 +148,7 @@ test("practice workspace APIs cover invoices, vault, refunds, links, recovery, a
     assert.equal(recover.res.status, 200);
 
     const csv = await fetch(`http://127.0.0.1:${port}/api/export.csv`, {
-      headers: { "x-pay4all-session": session },
+      headers: { cookie: cookieJars.get(session) || "" },
     });
     assert.equal(csv.status, 200);
     const text = await csv.text();

@@ -371,7 +371,7 @@ function MerchantApp() {
     setPasskeyFailed(false);
     setBusy("Waiting for Face ID or fingerprint…");
     try {
-      startFreshApiSession();
+      await startFreshApiSession();
       const passkey = await createDevicePasskey(displayName.trim());
       await verifyPasskey(passkey.credentialIdHex);
       const session = createWorkspace({
@@ -389,12 +389,12 @@ function MerchantApp() {
     }
   };
 
-  const handlePracticeSignUp = () => {
+  const handlePracticeSignUp = async () => {
     if (!displayName.trim()) {
       setAuthError("Enter a business name.");
       return;
     }
-    startFreshApiSession();
+    await startFreshApiSession();
     const session = createWorkspace({
       name: displayName.trim(),
       businessName: displayName.trim(),

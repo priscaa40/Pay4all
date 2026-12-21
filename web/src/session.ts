@@ -84,12 +84,12 @@ export function clearWorkspace() {
   clearProof();
 }
 
-export function startFreshApiSession() {
+export async function startFreshApiSession() {
   try {
-    const created = crypto.randomUUID();
-    localStorage.setItem(API_SESSION_KEY, created);
+    localStorage.removeItem(API_SESSION_KEY);
     sessionStorage.removeItem(API_SESSION_KEY);
     clearProof();
+    await fetch("/api/session/reset", { method: "POST", credentials: "include" });
   } catch {
     /* ignore */
   }
