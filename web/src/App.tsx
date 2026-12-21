@@ -981,7 +981,6 @@ function MerchantApp() {
                   <WalletCard title="Tax" value={state.balances.tax} delta={state.lastBalanceDelta?.tax} />
                   <WalletCard title="Partner" value={state.balances.partner} delta={state.lastBalanceDelta?.partner} />
                   <WalletCard title="Payout Vault" value={state.balances.vault || state.balances.routerReserve} delta={state.lastBalanceDelta?.vault} />
-                  <WalletCard title="Test Customer Wallet" value={state.balances.customer || state.balances.payer} delta={state.lastBalanceDelta?.customer} />
                 </div>
                 <section className="inset flow-card">
                   <h2>Money in vs money out</h2>
@@ -1470,7 +1469,6 @@ function MerchantApp() {
                   <WalletCard title="Tax" value={state.balances.tax} delta={state.lastBalanceDelta?.tax} />
                   <WalletCard title="Partner" value={state.balances.partner} delta={state.lastBalanceDelta?.partner} />
                   <WalletCard title="Payout Vault" value={state.balances.vault || state.balances.routerReserve} delta={state.lastBalanceDelta?.vault} />
-                  <WalletCard title="Test Customer Wallet" value={state.balances.customer || state.balances.payer} delta={state.lastBalanceDelta?.customer} />
                 </div>
                 <form className="settings-form" onSubmit={saveSetup}>
                   <label>Business name<input value={setupName} maxLength={80} onChange={(e) => setSetupName(e.target.value)} required disabled={frozen} /></label>
