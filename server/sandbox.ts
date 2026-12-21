@@ -22,7 +22,8 @@ import {
 
 export const ONE_USD_14 = 100_000_000_000_000n;
 export const SPIKED_USD_14 = (ONE_USD_14 * 125n) / 100n;
-export const START_CUSTOMER_STROOPS = 1_000n * STROOPS;
+export const START_CUSTOMER_STROOPS = 10_000n * STROOPS;
+export const CUSTOMER_TOPUP_STROOPS = 10_000n * STROOPS;
 export const START_VAULT_STROOPS = 500n * STROOPS;
 export const DEFAULT_PAYOUT_LIMIT_STROOPS = 500n * STROOPS;
 
@@ -1102,6 +1103,15 @@ export function sandboxFillVault(session: SandboxSession, amountXlm = 500) {
   logActivity(session, "Payout vault topped up", `Added ${amountXlm} test XLM to the Payout Vault.`, "ok");
   persistNow();
   return session.books.vault;
+}
+
+export function sandboxTopUpCustomer(session: SandboxSession) {
+  const before = copyBooks(session);
+  session.books.customer += CUSTOMER_TOPUP_STROOPS;
+  snapshotDeltas(session, before);
+  logActivity(session, "Test customer wallet topped up", "Added 10,000 test XLM to the Test Customer Wallet.", "ok");
+  persistNow();
+  return session.books.customer;
 }
 
 export function sandboxTransferToVault(session: SandboxSession, amountXlm: number) {

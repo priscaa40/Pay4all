@@ -28,15 +28,15 @@ Pay4All puts those pieces in one Protocol 30 router and a Passkey-ready workspac
 
 ## The Workspace
 
-The merchant app uses five tabs: **Home**, **Invoices**, **Payouts**, **Safety**, and **Settings**. The UI is a dark smoked Liquid Glass layout with charcoal translucent panels, white text, and thin hairline rims.
+The merchant app uses a desktop sidebar and a mobile bottom tab bar for **Home**, **Invoices**, **Payouts**, **Safety**, and **Settings**. Each screen has its own URL. The UI is a dark smoked Liquid Glass layout with charcoal translucent panels, white text, and thin hairline rims.
 
 - **Passkey / Face ID sign-in**: create or reopen a workspace with Face ID or a fingerprint. No password.
 - **Four business wallets**: **Business**, **Tax**, **Partner**, and **Payout Vault**. Home and Settings show these balances and recent cash flow.
 - **Invoices**: create a request in **USD**, **GBP**, **EUR**, or **NGN**. Pay4All converts the local amount to XLM at the live median price. Optional due dates, notes, saved customers, and a custom split for that invoice.
-- **Private Customer Checkout**: each invoice or reusable payment link opens `/checkout/<token>` with a scannable SVG QR code, local currency plus live XLM, **Connect Wallet**, then **Approve & Pay**. After payment, the customer can print or save a receipt.
+- **Private Customer Checkout**: each invoice or reusable payment link opens `/pay/<token>` with a scannable SVG QR code, local currency plus live XLM, **Connect Wallet**, then **Approve & Pay**. After payment, the customer can print or save a receipt.
 - **Payment links**: reusable checkout links for a named offer, with a payment count.
 - **Invoice actions**: copy a checkout link or reminder, cancel / void an unpaid invoice, or refund a paid invoice.
-- **CSV Tax & Payment Report**: export invoices, payouts, and wallet activity from Home, Invoices, or Settings.
+- **CSV Tax & Payment Report**: export invoices, payouts, and wallet activity from Settings.
 - **Payouts**: schedule a payout, save contacts, transfer from Business to the Payout Vault, pause, edit, or cancel a schedule, and send when the payout is due.
 - **Payout spending limit**: Safety stores a max single-payout limit. Sending above that limit asks for confirmation.
 - **Emergency Freeze + offline Recovery Key**: freeze pauses payouts and settings while customers can still pay invoices. Recover with the saved recovery key.

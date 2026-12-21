@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 import test from "node:test";
 
 async function waitForHealth(port: number) {
@@ -158,6 +160,65 @@ test("practice workspace APIs cover invoices, vault, refunds, links, recovery, a
     assert.ok(Array.isArray(state.data.activity));
     assert.ok(state.data.activity.length > 0);
     assert.equal(state.data.balances.customer !== undefined, true);
+    assert.equal(created.data.checkoutPath, `/pay/${created.data.checkoutToken}`);
+  } finally {
+    stopServer(child);
+  }
+});
+
+test("workspace split shares must add up to exactly 100%", async () => {
+  const port = 3472;
+  const session = `splittest${Date.now()}`;
+  const child = startServer(port);
+  try {
+    await waitForHealth(port);
+    const rejected = await api(port, "/api/workspace", session, {
+      method: "POST",
+      body: JSON.stringify({
+        businessName: "Northstar",
+        wallets: {
+          main: "GDTV4UQMXZIF6PZ2G7454A2ADRX4T7RE4DTFRCUHOJUYOMZTJRPKVEVB",
+          tax: "GDAPESGGIBQLS3GKFRAHFLHH34LXRA6UBLTPOWKTRF7ZPIMIOAF24MSP",
+          partner: "GCNX37NS3AICC6USQBTOSOKXO54GOQUEMWXGZYQAY7DLDAUIMJU7OQ3A",
+        },
+        shares: { main: 70, tax: 20, partner: 30 },
+      }),
+    });
+    assert.equal(rejected.res.status, 400);
+    assert.match(String(rejected.data.error || ""), /100%/);
+
+    const state = await api(port, "/api/state", session);
+    assert.equal(state.data.setupComplete, false);
+    assert.notEqual(state.data.splitRules?.[2]?.bps, 3000);
+  } finally {
+    stopServer(child);
+  }
+});
+
+test("SPA fallback serves index.html for app routes and static icons", async () => {
+  const publicDir = resolve(process.cwd(), "public");
+  const indexPath = resolve(publicDir, "index.html");
+  const faviconPath = resolve(publicDir, "favicon.png");
+  mkdirSync(publicDir, { recursive: true });
+  const createdIndex = !existsSync(indexPath);
+  const createdFavicon = !existsSync(faviconPath);
+  if (createdIndex) writeFileSync(indexPath, "<!doctype html><title>Pay4All</title><div id='root'></div>");
+  if (createdFavicon) writeFileSync(faviconPath, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+
+  const port = 3473;
+  const child = startServer(port);
+  try {
+    await waitForHealth(port);
+    for (const path of ["/", "/invoices", "/home", "/setup", "/pay/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]) {
+      const res = await fetch(`http://127.0.0.1:${port}${path}`);
+      assert.equal(res.status, 200, path);
+      const text = await res.text();
+      assert.match(text, /Pay4All|root/);
+    }
+    const health = await fetch(`http://127.0.0.1:${port}/api/health`);
+    assert.equal(health.status, 200);
+    const icon = await fetch(`http://127.0.0.1:${port}/favicon.png`);
+    assert.equal(icon.status, 200);
   } finally {
     stopServer(child);
   }

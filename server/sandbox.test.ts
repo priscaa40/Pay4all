@@ -19,6 +19,7 @@ import {
   sandboxSaveWorkspace,
   sandboxSetSpendingLimit,
   sandboxSimulateDue,
+  sandboxTopUpCustomer,
   sandboxTransferToVault,
   sandboxVoidInvoice,
   splitAmount,
@@ -108,7 +109,7 @@ test("new sandbox workspaces start empty with practice balances", () => {
   assert.equal(view.recurring.length, 0);
   assert.equal(view.balances.main, "0");
   assert.equal(view.balances.vault, "5000000000");
-  assert.equal(view.balances.customer, "10000000000");
+  assert.equal(view.balances.customer, "100000000000");
   assert.equal(view.status.total_settled_volume, "0");
   assert.deepEqual(view.verifiedTransactions, {});
 });
@@ -269,6 +270,19 @@ test("payout spending limit requires confirmation and cancelled payouts stay ina
   assert.equal(sent.executions, 1);
   sandboxCancelRecurring(session, schedule.id);
   assert.equal(schedule.active, false);
+});
+
+test("test customer wallet starts at 10,000 XLM and can be topped up", () => {
+  const { live, session } = readySession();
+  assert.equal(session.books.customer, 100_000_000_000n);
+  const first = sandboxCreateInvoice(live, session, { customer: "Ada", amountXlm: 10_000, memoNote: "Drain" });
+  sandboxPayInvoice(live, session, first.id);
+  const invoice = sandboxCreateInvoice(live, session, { customer: "Bea", amountXlm: 25, memoNote: "Need top up" });
+  assert.throws(() => sandboxPayInvoice(live, session, invoice.id), /Test Customer Wallet has/);
+  sandboxTopUpCustomer(session);
+  assert.equal(session.books.customer, 100_000_000_000n);
+  const paid = sandboxPayInvoice(live, session, invoice.id);
+  assert.equal(paid.settled, true);
 });
 
 test("practice price feeds use a realistic XLM dollar range", () => {
