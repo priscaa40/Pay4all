@@ -1,8 +1,7 @@
-import type { ActivityItem, WorkspaceSession, WorkspaceWallets } from "./types";
+import type { WorkspaceSession, WorkspaceWallets } from "./types";
 
 const WORKSPACE_KEY = "pay4all-workspace";
 const SAVED_KEY = "pay4all-saved-workspace";
-const ACTIVITY_KEY = "pay4all-activity";
 const API_SESSION_KEY = "pay4all-session";
 const PROOF_KEY = "pay4all-proof";
 
@@ -10,10 +9,13 @@ const emptyWallets = (): WorkspaceWallets => ({ main: "", tax: "", partner: "" }
 
 export function getApiSessionId(): string {
   try {
-    const existing = sessionStorage.getItem(API_SESSION_KEY);
-    if (existing) return existing;
+    const existing = localStorage.getItem(API_SESSION_KEY) || sessionStorage.getItem(API_SESSION_KEY);
+    if (existing) {
+      localStorage.setItem(API_SESSION_KEY, existing);
+      return existing;
+    }
     const created = crypto.randomUUID();
-    sessionStorage.setItem(API_SESSION_KEY, created);
+    localStorage.setItem(API_SESSION_KEY, created);
     return created;
   } catch {
     return "browser-session";
@@ -22,7 +24,7 @@ export function getApiSessionId(): string {
 
 export function saveProof(token: string) {
   try {
-    sessionStorage.setItem(PROOF_KEY, token);
+    localStorage.setItem(PROOF_KEY, token);
   } catch {
     /* ignore */
   }
@@ -30,7 +32,7 @@ export function saveProof(token: string) {
 
 export function loadProof(): string {
   try {
-    return sessionStorage.getItem(PROOF_KEY) || "";
+    return localStorage.getItem(PROOF_KEY) || "";
   } catch {
     return "";
   }
@@ -38,7 +40,7 @@ export function loadProof(): string {
 
 export function clearProof() {
   try {
-    sessionStorage.removeItem(PROOF_KEY);
+    localStorage.removeItem(PROOF_KEY);
   } catch {
     /* ignore */
   }
@@ -84,9 +86,10 @@ export function clearWorkspace() {
 
 export function startFreshApiSession() {
   try {
-    sessionStorage.setItem(API_SESSION_KEY, crypto.randomUUID());
-    sessionStorage.removeItem(ACTIVITY_KEY);
-    sessionStorage.removeItem(PROOF_KEY);
+    const created = crypto.randomUUID();
+    localStorage.setItem(API_SESSION_KEY, created);
+    sessionStorage.removeItem(API_SESSION_KEY);
+    clearProof();
   } catch {
     /* ignore */
   }
@@ -114,32 +117,4 @@ export function createWorkspace(input: {
   };
   saveWorkspace(session);
   return session;
-}
-
-export function loadActivity(): ActivityItem[] {
-  try {
-    const raw = sessionStorage.getItem(ACTIVITY_KEY);
-    return raw ? (JSON.parse(raw) as ActivityItem[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function pushActivity(item: Omit<ActivityItem, "id" | "at">) {
-  const next: ActivityItem = {
-    ...item,
-    id: crypto.randomUUID(),
-    at: new Date().toISOString(),
-  };
-  const items = [next, ...loadActivity()].slice(0, 40);
-  sessionStorage.setItem(ACTIVITY_KEY, JSON.stringify(items));
-  return items;
-}
-
-export function clearActivity() {
-  try {
-    sessionStorage.removeItem(ACTIVITY_KEY);
-  } catch {
-    /* ignore */
-  }
 }
