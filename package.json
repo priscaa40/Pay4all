@@ -19,7 +19,7 @@
     "server": "tsx server/index.ts",
     "web:dev": "npm --prefix web run dev",
     "web:build": "npm --prefix web run build",
-    "build": "npm install --prefix web && npm --prefix web run build && tsc -p tsconfig.server.json",
+    "build": "npm install --prefix web && npm --prefix web run build && tsc -p tsconfig.server.json && mkdir -p server-dist/cursor && cp cursor/*.js server-dist/cursor/",
     "test": "tsx --test server/*.test.ts",
     "start": "node server-dist/server/index.js",
     "demo": "concurrently -n API,WEB -c cyan,green \"npm run server\" \"npm run web:dev\""
