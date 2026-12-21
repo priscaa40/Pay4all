@@ -121,3 +121,9 @@ We follow the hackathon rule strictly: *"Anything the judges can't confirm count
   - In local interactive mode (`npm run deploy:testnet`), the Express server holds freshly generated **Testnet-only** keys in gitignored `.env` to sign demo payer/owner/guardian actions in one click. In production, the owner signs via a Passkey smart account and the guardian holds the ML-DSA-44 key offline.
   - The hosted demo does **not** ask visitors for secrets. When `OWNER_SECRET`, `SPONSOR_SECRET`, `PAYER_SECRET`, and `PQ_GUARDIAN_SECRET_HEX` are unset, interactive buttons run in preview mode while the page continues to show live Testnet contract state and the verified transaction links.
   - If a judge runs the dashboard in a headless browser without a hardware WebAuthn authenticator, the Passkey button cleanly falls back to WebCrypto P-256 so the on-chain `register_passkey` flow can still be tested end to end.
+
+---
+
+## Acknowledgments
+
+Pay4All was developed by Prisca Chidimma (`@priscaa40`) with AI coding assistance from Cursor Agent.
