@@ -223,6 +223,7 @@ function MerchantApp() {
   const [invTax, setInvTax] = useState("20");
   const [invPartner, setInvPartner] = useState("10");
   const [createdInvoice, setCreatedInvoice] = useState<Invoice | null>(null);
+  const [createdPayout, setCreatedPayout] = useState<RecurringPayout | null>(null);
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [createdLink, setCreatedLink] = useState<PaymentLink | null>(null);
   const [linkTitle, setLinkTitle] = useState("");
@@ -304,7 +305,7 @@ function MerchantApp() {
 
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [view, createdInvoice?.id, selectedInvoice?.id, workspace?.setupComplete, showLandingWhileSignedIn]);
+  }, [view, createdInvoice?.id, createdPayout?.id, selectedInvoice?.id, workspace?.setupComplete, showLandingWhileSignedIn]);
 
   useEffect(() => {
     if (!toast) return;
@@ -579,7 +580,7 @@ function MerchantApp() {
   const handleCreatePayout = (e: React.FormEvent) => {
     e.preventDefault();
     runAction("Saving payout schedule…", async () => {
-      await api("/api/recurring", {
+      const data = await api("/api/recurring", {
         method: "POST",
         body: JSON.stringify({
           label: recLabel,
@@ -589,6 +590,19 @@ function MerchantApp() {
         }),
       });
       const vault = xlmNumber(state?.balances.vault || state?.balances.routerReserve);
+      const schedule = (data.schedule || {}) as Partial<RecurringPayout>;
+      setCreatedPayout({
+        id: String(schedule.id || ""),
+        label: schedule.label || recLabel,
+        recipient: schedule.recipient || recRecipient,
+        amount: schedule.amount || String(Math.round(Number(recAmount) * 10_000_000)),
+        interval_secs: schedule.interval_secs || "",
+        cadence: schedule.cadence || recCadence,
+        next_due_at: schedule.next_due_at || "",
+        executions: Number(schedule.executions || 0),
+        active: schedule.active !== false,
+        paused: Boolean(schedule.paused),
+      });
       setToast({
         kind: Number(recAmount) > vault ? "warn" : "ok",
         text:
@@ -599,6 +613,7 @@ function MerchantApp() {
       setRecLabel("");
       setRecAmount("");
       setRecRecipient("");
+      setView("payouts");
     });
   };
 
@@ -909,6 +924,7 @@ function MerchantApp() {
             onClick={() => {
               setView(item.id);
               setCreatedInvoice(null);
+              setCreatedPayout(null);
               setSelectedInvoice(null);
             }}
             title={item.label}
@@ -1233,7 +1249,66 @@ function MerchantApp() {
               </>
             )}
 
-            {view === "payouts" && (
+            {view === "payouts" && createdPayout && (
+              <>
+                <div className="window-head">
+                  <div>
+                    <p className="eyebrow">Payout scheduled</p>
+                    <h1>{createdPayout.label} is scheduled</h1>
+                    <p className="lede">This payout will come from your Payout Vault when it is due.</p>
+                  </div>
+                </div>
+                <div className="list">
+                  <article className="row-card">
+                    <div>
+                      <strong>Recipient</strong>
+                      <span>{createdPayout.label}</span>
+                    </div>
+                    <b className="mono">{createdPayout.recipient}</b>
+                  </article>
+                  <article className="row-card">
+                    <div>
+                      <strong>Amount</strong>
+                      <span>Paid from the Payout Vault</span>
+                    </div>
+                    <b>{fmtXlm(createdPayout.amount)}</b>
+                  </article>
+                  <article className="row-card">
+                    <div>
+                      <strong>Frequency</strong>
+                      <span>Repeats on this schedule</span>
+                    </div>
+                    <b>{cadenceLabel(createdPayout)}</b>
+                  </article>
+                  <article className="row-card">
+                    <div>
+                      <strong>Next due date</strong>
+                      <span>Send now waits until this date unless you simulate it in practice mode</span>
+                    </div>
+                    <b>{createdPayout.next_due_at ? new Date(Number(createdPayout.next_due_at) * 1000).toLocaleString() : "Not set"}</b>
+                  </article>
+                  <article className="row-card">
+                    <div>
+                      <strong>Status</strong>
+                      <span>{createdPayout.paused ? "Paused" : createdPayout.active ? "Scheduled" : "Cancelled"}</span>
+                    </div>
+                    <span className={`chip ${createdPayout.active && !createdPayout.paused ? "ok" : "warn"}`}>
+                      {createdPayout.paused ? "Paused" : createdPayout.active ? "Scheduled" : "Cancelled"}
+                    </span>
+                  </article>
+                </div>
+                <div className="btn-row">
+                  <button className="btn primary" type="button" onClick={() => setCreatedPayout(null)}>
+                    Schedule another payout
+                  </button>
+                  <button className="btn ghost" type="button" onClick={() => setCreatedPayout(null)}>
+                    Back to payouts
+                  </button>
+                </div>
+              </>
+            )}
+
+            {view === "payouts" && !createdPayout && (
               <>
                 <div className="window-head">
                   <div>
@@ -1506,7 +1581,7 @@ function MerchantApp() {
 
       <nav className="dock glass" aria-label="Workspace">
         {NAV.map((item) => (
-          <button key={item.id} className={view === item.id ? "active" : ""} onClick={() => { setView(item.id); setCreatedInvoice(null); setSelectedInvoice(null); }} aria-label={item.label}>
+          <button key={item.id} className={view === item.id ? "active" : ""} onClick={() => { setView(item.id); setCreatedInvoice(null); setCreatedPayout(null); setSelectedInvoice(null); }} aria-label={item.label}>
             {item.icon}
             <span>{item.label}</span>
           </button>
