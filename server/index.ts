@@ -23,28 +23,57 @@ import {
 } from "./stellar.js";
 import {
   applySandbox,
+  attachLiveCheckout,
   createSandboxSession,
+  csvReport,
+  ensureLiveRecoveryKey,
+  getLiveOverlay,
   getSandboxSession,
+  indexCheckout,
+  indexLinkCheckout,
+  isStellarAddress,
+  logLiveActivity,
+  lookupCheckout,
+  lookupLiveCheckout,
   normalizeSessionId,
   resetSandboxSession,
   checkoutPayload,
-  indexCheckout,
-  isStellarAddress,
-  lookupCheckout,
+  sandboxCancelRecurring,
   sandboxCreateInvoice,
+  sandboxCreateLink,
   sandboxCreateRecurring,
+  sandboxEditRecurring,
   sandboxExecuteRecurring,
+  sandboxFillVault,
   sandboxFreeze,
+  sandboxPauseRecurring,
   sandboxPayInvoice,
+  sandboxPayLink,
   sandboxRecover,
+  sandboxRefundInvoice,
   sandboxRegisterPasskey,
   sandboxRestore,
   sandboxSaveWorkspace,
   sandboxSetSplits,
+  sandboxSetSpendingLimit,
   sandboxSimulateBadPrice,
+  sandboxSimulateDue,
+  sandboxTransferToVault,
+  sandboxVoidInvoice,
+  saveLiveOverlay,
+  sessionExists,
   type LiveState,
   type SplitRule,
 } from "./sandbox.js";
+import { price14ToUsd, quoteLocalToStroops, xlmFromStroops } from "./money.js";
+import {
+  assertUniqueWallets,
+  parseCurrency,
+  parseDueDate,
+  parseLocalAmount,
+  parseShareBps,
+  parseSharePercents,
+} from "./validate.js";
 import {
   consumeChallenge,
   hasLiveProof,
@@ -107,6 +136,7 @@ app.use(express.json({ limit: "32kb" }));
 function isLiveWritePath(path: string): boolean {
   return (
     path === "/api/splits" ||
+    path === "/api/workspace" ||
     path === "/api/invoices" ||
     path === "/api/oracles/simulate-bad" ||
     path === "/api/oracles/restore" ||
@@ -115,8 +145,19 @@ function isLiveWritePath(path: string): boolean {
     path === "/api/guardian/recover" ||
     path === "/api/passkey/register" ||
     path === "/api/passkey/verify" ||
+    path === "/api/vault/transfer" ||
+    path === "/api/vault/fill" ||
+    path === "/api/links" ||
+    path === "/api/safety/limit" ||
     /^\/api\/invoices\/[^/]+\/pay$/.test(path) ||
-    /^\/api\/recurring\/[^/]+\/execute$/.test(path)
+    /^\/api\/invoices\/[^/]+\/void$/.test(path) ||
+    /^\/api\/invoices\/[^/]+\/refund$/.test(path) ||
+    /^\/api\/recurring\/[^/]+\/execute$/.test(path) ||
+    /^\/api\/recurring\/[^/]+\/pause$/.test(path) ||
+    /^\/api\/recurring\/[^/]+\/resume$/.test(path) ||
+    /^\/api\/recurring\/[^/]+\/cancel$/.test(path) ||
+    /^\/api\/recurring\/[^/]+\/edit$/.test(path) ||
+    /^\/api\/recurring\/[^/]+\/simulate-due$/.test(path)
   );
 }
 
@@ -213,8 +254,8 @@ function splitRulesFromBody(body: unknown): SplitRule[] {
     if (seen.has(label)) throw new Error("Each share can only be set once.");
     seen.add(label);
     const bps = Number((rule as { bps?: unknown })?.bps);
-    if (!Number.isInteger(bps) || bps < 0 || bps > 10_000) {
-      throw new Error("Payment shares must add up to exactly 100%.");
+    if (!Number.isInteger(bps) || bps <= 0 || bps >= 10_000) {
+      throw new Error("Each share must be greater than 0 and less than 100%.");
     }
     const requested = String((rule as { recipient?: unknown })?.recipient || "").trim();
     const recipient = requested || wallets[label];
@@ -224,8 +265,12 @@ function splitRulesFromBody(body: unknown): SplitRule[] {
     parsed.push({ label, recipient, bps });
   }
   if (parsed.length !== 3) throw new Error("Set the business, tax, and partner shares.");
-  const total = parsed.reduce((sum, rule) => sum + rule.bps, 0);
-  if (total !== 10_000) throw new Error("Payment shares must add up to exactly 100%.");
+  parseShareBps(parsed);
+  assertUniqueWallets({
+    main: parsed.find((rule) => rule.label === "MAIN")?.recipient || "",
+    tax: parsed.find((rule) => rule.label === "TAX")?.recipient || "",
+    partner: parsed.find((rule) => rule.label === "PARTNER")?.recipient || "",
+  });
   return parsed;
 }
 
@@ -288,10 +333,41 @@ function clip(value: unknown, max: number, fallback: string): string {
 
 function parseAmountXlm(value: unknown): number {
   const amount = Number(value);
-  if (!Number.isFinite(amount) || amount <= 0 || amount > 10_000) {
-    throw new Error("Enter an amount between 1 and 10,000 XLM.");
+  if (!Number.isFinite(amount) || amount < 0.1 || amount > 10_000) {
+    throw new Error("Enter an amount between 0.1 and 10,000 XLM.");
   }
   return amount;
+}
+
+function merchantState(live: LiveState, req: express.Request) {
+  if (!writeEnabled) {
+    const session = sandboxForRead(req);
+    return applySandbox(live, session);
+  }
+  const sessionId = sessionIdFrom(req);
+  const overlay = sessionId ? getLiveOverlay(sessionId) : null;
+  const invoices = live.invoices.map((inv) => {
+    const token = overlay?.checkoutByInvoice[inv.id];
+    const meta = overlay?.invoiceMeta[inv.id] || {};
+    return { ...inv, ...meta, checkoutToken: token || inv.checkoutToken, allocations: meta.allocations };
+  });
+  return {
+    ...live,
+    businessName: overlay?.businessName || live.businessName,
+    setupComplete: overlay?.setupComplete ?? Boolean(live.splitRules?.length),
+    invoices,
+    activity: overlay?.activity || [],
+    paymentLinks: overlay?.paymentLinks || [],
+    customers: overlay?.customers || [],
+    payoutContacts: overlay?.payoutContacts || [],
+    recoveryKey: overlay?.recoveryKey || "",
+    spendingLimit: overlay?.spendingLimit,
+    quotes: { xlmUsd: price14ToUsd(live.oracleHealth.median_price), currencyHint: "" },
+    status: {
+      ...live.status,
+      frozen: live.status.frozen || Boolean(overlay?.frozenLocal),
+    },
+  };
 }
 
 async function readBalance(addr: string, sourcePk: string): Promise<string> {
@@ -533,12 +609,7 @@ app.get("/api/state", async (req, res) => {
   if (!rateLimitReads(req, res)) return;
   try {
     const live = await loadLiveState();
-    if (writeEnabled) {
-      res.json(live);
-      return;
-    }
-    const session = sandboxForRead(req);
-    res.json(applySandbox(live, session));
+    res.json(merchantState(live, req));
   } catch (err: any) {
     console.error("/api/state error:", err);
     res.status(500).json({ error: "Could not load Pay4All right now. Please try again." });
@@ -570,22 +641,121 @@ app.post("/api/workspace", async (req, res) => {
       res.json(sandboxResponse({ ...saved, message: "Workspace saved." }));
       return;
     }
-    res.json({ ok: true, businessName, wallets, rules });
+    if (!(await liveProof(req, res))) return;
+    const sessionId = requireSessionId(req, res);
+    if (!sessionId) return;
+    const overlay = getLiveOverlay(sessionId);
+    if (overlay.frozenLocal) {
+      res.status(400).json({ error: "Settings are locked while the account is frozen." });
+      return;
+    }
+    overlay.businessName = businessName;
+    overlay.wallets = wallets;
+    overlay.splitRules = rules;
+    overlay.setupComplete = true;
+    const recoveryKey = ensureLiveRecoveryKey(overlay);
+    logLiveActivity(overlay, "Split rules updated", `${businessName} wallets and shares were saved.`, "ok");
+    saveLiveOverlay();
+    const manualVec = xdr.ScVal.scvVec(
+      rules.map((rule) =>
+        xdr.ScVal.scvMap([
+          new xdr.ScMapEntry({ key: scSymbol("bps"), val: nativeToScVal(rule.bps, { type: "u32" }) }),
+          new xdr.ScMapEntry({ key: scSymbol("label"), val: scSymbol(rule.label) }),
+          new xdr.ScMapEntry({ key: scSymbol("recipient"), val: scAddress(rule.recipient) }),
+        ])
+      )
+    );
+    const tx = await invokeContract({
+      contractId: ROUTER_ID,
+      method: "set_split_rules",
+      args: [manualVec],
+      signer: ownerKp!,
+      sponsor: sponsorKp!,
+    });
+    liveCache = null;
+    res.json({
+      ok: true,
+      businessName,
+      wallets,
+      rules,
+      recoveryKey,
+      hash: tx.hash,
+      url: explorerTxUrl(tx.hash),
+      feeSponsored: tx.feeSponsored,
+    });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
   }
 });
 
+async function liveCheckoutPayload(token: string) {
+  const hit = lookupLiveCheckout(token);
+  if (!hit) return null;
+  const live = await loadLiveState(true);
+  const overlay = getLiveOverlay(hit.sessionId);
+  const invoice = live.invoices.find((inv) => inv.id === hit.invoiceId);
+  if (!invoice) return null;
+  const meta = overlay.invoiceMeta[invoice.id] || {};
+  const merged = {
+    ...invoice,
+    ...meta,
+    checkoutToken: token,
+    muxedAddress: "",
+    allocations: undefined,
+    splitRules: undefined,
+  };
+  return {
+    businessName: overlay.businessName || "Pay4All business",
+    invoice: merged,
+    kind: "invoice",
+    paid: Boolean(merged.paid),
+    amount: merged.amount,
+    currency: merged.currency || "USD",
+    localAmount: merged.localAmount || "",
+    xlmUsd: price14ToUsd(live.oracleHealth.median_price),
+    receipt: merged.paid
+      ? {
+          invoiceId: merged.id,
+          customer: merged.customer,
+          amount: merged.amount,
+          paidAt: merged.paidAt,
+          currency: merged.currency,
+          localAmount: merged.localAmount,
+          businessName: overlay.businessName,
+        }
+      : null,
+    frozen: live.status.frozen || overlay.frozenLocal,
+    protectionPaused: live.status.circuit_broken || !live.oracleHealth.healthy,
+    voided: merged.status === "voided",
+    refunded: merged.status === "refunded",
+    expired: false,
+    message:
+      merged.status === "voided"
+        ? "This invoice was cancelled, so it can no longer be paid."
+        : merged.paid
+          ? "This invoice is already paid."
+          : live.status.circuit_broken || !live.oracleHealth.healthy
+            ? "Price safety is paused, so payment is on hold."
+            : "",
+    practiceMode: false,
+  };
+}
+
 app.get("/api/checkout/:token", async (req, res) => {
   if (!rateLimitReads(req, res)) return;
   try {
     const found = lookupCheckout(req.params.token);
-    if (!found) {
+    const live = await loadLiveState();
+    if (found) {
+      res.json(checkoutPayload(live, found.session, found.invoice, found.link));
+      return;
+    }
+    const liveView = await liveCheckoutPayload(req.params.token);
+    if (!liveView) {
       res.status(404).json({ error: "This checkout link is no longer available." });
       return;
     }
-    const live = await loadLiveState();
-    res.json(checkoutPayload(live, found.session, found.invoice));
+    res.json(liveView);
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
   }
@@ -595,21 +765,84 @@ app.post("/api/checkout/:token/pay", async (req, res) => {
   if (!rateLimitWrites(req, res)) return;
   try {
     const found = lookupCheckout(req.params.token);
-    if (!found) {
+    const live = await loadLiveState();
+    if (found) {
+      if (found.kind === "link" && found.link) {
+        const outcome = sandboxPayLink(live, found.session, found.link.id, clip(req.body?.customer, 80, "Customer"));
+        const checkout = checkoutPayload(live, found.session, undefined, found.link);
+        if (outcome.settled) {
+          checkout.paid = true;
+          checkout.receipt = {
+            invoiceId: found.link.id,
+            customer: clip(req.body?.customer, 80, "Customer"),
+            amount: String(outcome.amount || found.link.amount),
+            paidAt: new Date().toISOString(),
+            currency: found.link.currency,
+            localAmount: found.link.localAmount,
+            businessName: found.session.businessName,
+          };
+        }
+        res.json(
+          sandboxResponse({
+            outcome: { settled: outcome.settled, reason: outcome.reason },
+            checkout,
+            message: outcome.settled
+              ? `Payment received by ${found.session.businessName || "the business"}.`
+              : "This payment was held because price safety paused it. No money moved.",
+          })
+        );
+        return;
+      }
+      if (!found.invoice) {
+        res.status(404).json({ error: "This checkout link is no longer available." });
+        return;
+      }
+      const outcome = sandboxPayInvoice(live, found.session, found.invoice.id);
+      res.json(
+        sandboxResponse({
+          outcome: { settled: outcome.settled, reason: outcome.reason, invoice_id: outcome.invoice_id },
+          checkout: checkoutPayload(live, found.session, found.invoice),
+          message: outcome.settled
+            ? `Payment received by ${found.session.businessName || "the business"}.`
+            : "This payment was held because price safety paused it. No money moved.",
+        })
+      );
+      return;
+    }
+    const hit = lookupLiveCheckout(req.params.token);
+    if (!hit || !writeEnabled) {
       res.status(404).json({ error: "This checkout link is no longer available." });
       return;
     }
-    const live = await loadLiveState();
-    const outcome = sandboxPayInvoice(live, found.session, found.invoice.id);
-    res.json(
-      sandboxResponse({
-        outcome,
-        checkout: checkoutPayload(live, found.session, found.invoice),
-        message: outcome.settled
-          ? `Payment received by ${found.session.businessName || "the business"}.`
-          : "This payment was held because price protection paused it. No money moved.",
-      })
-    );
+    const overlay = getLiveOverlay(hit.sessionId);
+    const meta = overlay.invoiceMeta[hit.invoiceId] || {};
+    if (meta.status === "voided") {
+      res.status(400).json({ error: "This invoice was cancelled, so it can no longer be paid." });
+      return;
+    }
+    const current = await loadLiveState(true);
+    if (current.status.circuit_broken || !current.oracleHealth.healthy) {
+      res.status(400).json({ error: "Price safety is paused, so payment is on hold." });
+      return;
+    }
+    const muxed = buildMuxedContractAddress(ROUTER_ID, BigInt(hit.invoiceId));
+    const tx = await invokeContract({
+      contractId: ROUTER_ID,
+      method: "pay_invoice",
+      args: [scAddress(payerKp!.publicKey()), muxed.scVal],
+      signer: payerKp!,
+      sponsor: sponsorKp!,
+    });
+    liveCache = null;
+    logLiveActivity(overlay, `Invoice #${hit.invoiceId} paid`, "Customer payment received.", "ok");
+    const checkout = await liveCheckoutPayload(req.params.token);
+    res.json({
+      hash: tx.hash,
+      url: explorerTxUrl(tx.hash),
+      feeSponsored: tx.feeSponsored,
+      checkout,
+      message: `Payment received by ${overlay.businessName || "the business"}.`,
+    });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
   }
@@ -674,6 +907,11 @@ app.post("/api/splits", async (req, res) => {
       res.json(sandboxResponse({ rules: saved, message: "Payment shares saved." }));
       return;
     }
+    const splitSessionId = sessionIdFrom(req);
+    if (splitSessionId && getLiveOverlay(splitSessionId).frozenLocal) {
+      res.status(400).json({ error: "Settings are locked while the account is frozen." });
+      return;
+    }
     if (!(await liveProof(req, res))) return;
     const manualVec = xdr.ScVal.scvVec(
       rules.map((rule) =>
@@ -707,13 +945,25 @@ app.post("/api/invoices", async (req, res) => {
       res.status(400).json({ error: "Enter a customer name." });
       return;
     }
-    const amountXlm = parseAmountXlm(req.body?.amountXlm);
+    const currency = parseCurrency(req.body?.currency || "USD");
+    const dueAt = parseDueDate(req.body?.dueAt || req.body?.dueDate);
+    const splitOverride = req.body?.splitOverride
+      ? parseSharePercents(req.body.splitOverride)
+      : undefined;
     if (!writeEnabled) {
       const live = await loadLiveState();
       const sessionId = requireSessionId(req, res);
       if (!sessionId) return;
       const session = getSandboxSession(sessionId);
-      const invoice = sandboxCreateInvoice(live, session, { customer, amountXlm, memoNote: memoNote || "Invoice" });
+      const invoice = sandboxCreateInvoice(live, session, {
+        customer,
+        amountXlm: req.body?.amountXlm != null && req.body?.localAmount == null ? Number(req.body.amountXlm) : undefined,
+        localAmount: req.body?.localAmount != null ? parseLocalAmount(req.body.localAmount, currency) : undefined,
+        currency,
+        memoNote: memoNote || "Invoice",
+        dueAt,
+        splitOverride,
+      });
       indexCheckout(sessionId, invoice);
       res.json(
         sandboxResponse({
@@ -726,7 +976,21 @@ app.post("/api/invoices", async (req, res) => {
       return;
     }
     if (!(await liveProof(req, res))) return;
-    const stroops = BigInt(Math.round(amountXlm * 10_000_000));
+    const sessionId = requireSessionId(req, res);
+    if (!sessionId) return;
+    const live = await loadLiveState();
+    const localAmount =
+      req.body?.localAmount != null
+        ? parseLocalAmount(req.body.localAmount, currency)
+        : undefined;
+    const stroops =
+      localAmount != null
+        ? quoteLocalToStroops(localAmount, currency, BigInt(live.oracleHealth.median_price || "0"))
+        : BigInt(Math.round(parseAmountXlm(req.body?.amountXlm) * 10_000_000));
+    if (stroops <= 0n) {
+      res.status(400).json({ error: "Amount must be greater than zero." });
+      return;
+    }
     const tx = await invokeContract({
       contractId: ROUTER_ID,
       method: "create_invoice",
@@ -735,13 +999,35 @@ app.post("/api/invoices", async (req, res) => {
       sponsor: sponsorKp!,
     });
     const inv = tx.result as any;
-    const muxed = buildMuxedContractAddress(ROUTER_ID, BigInt(inv.id));
+    const invoiceId = asString(inv.id);
+    const muxed = buildMuxedContractAddress(ROUTER_ID, BigInt(invoiceId));
+    const overlay = getLiveOverlay(sessionId);
+    const checkoutToken = attachLiveCheckout(sessionId, overlay, invoiceId);
+    overlay.invoiceMeta[invoiceId] = {
+      currency,
+      localAmount: localAmount != null ? String(localAmount) : xlmFromStroops(stroops).toFixed(2),
+      dueAt,
+      status: "open",
+    };
+    logLiveActivity(overlay, `Invoice #${invoiceId} created`, `${customer}`, "ok");
     liveCache = null;
     res.json({
       hash: tx.hash,
       url: explorerTxUrl(tx.hash),
       feeSponsored: tx.feeSponsored,
-      invoice: { ...inv, id: asString(inv.id), muxedAddress: muxed.strkey },
+      invoice: {
+        ...inv,
+        id: invoiceId,
+        muxedAddress: muxed.strkey,
+        checkoutToken,
+        currency,
+        localAmount: overlay.invoiceMeta[invoiceId].localAmount,
+        dueAt,
+        status: "open",
+        paid: false,
+      },
+      checkoutToken,
+      checkoutPath: `/checkout/${checkoutToken}`,
     });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
@@ -761,6 +1047,9 @@ app.post("/api/invoices/:id/pay", async (req, res) => {
       const sessionId = requireSessionId(req, res);
       if (!sessionId) return;
       const session = getSandboxSession(sessionId);
+      if (session.frozen) {
+        /* customers can still pay while frozen */
+      }
       const outcome = sandboxPayInvoice(live, session, invoiceId);
       res.json(
         sandboxResponse({
@@ -935,7 +1224,10 @@ app.post("/api/recurring/:id/execute", async (req, res) => {
       const sessionId = requireSessionId(req, res);
       if (!sessionId) return;
       const session = getSandboxSession(sessionId);
-      const schedule = sandboxExecuteRecurring(live, session, scheduleId);
+      const schedule = sandboxExecuteRecurring(live, session, scheduleId, {
+        simulateDue: Boolean(req.body?.simulateDue),
+        confirmOverLimit: Boolean(req.body?.confirmOverLimit),
+      });
       res.json(sandboxResponse({ schedule, message: `Payout #${scheduleId} sent.` }));
       return;
     }
@@ -971,12 +1263,19 @@ app.post("/api/guardian/freeze", async (req, res) => {
       res.json(
         sandboxResponse({
           ...result,
-          message: "Emergency freeze is on. Payouts are paused until you recover the account.",
+          message: "Emergency freeze is on. Payouts and settings are paused. Customers can still pay invoices.",
         })
       );
       return;
     }
     if (!(await liveProof(req, res))) return;
+    const freezeSessionId = sessionIdFrom(req);
+    if (freezeSessionId) {
+      const overlay = getLiveOverlay(freezeSessionId);
+      overlay.frozenLocal = true;
+      logLiveActivity(overlay, "Account frozen", "Payouts and settings are paused. Customers can still pay invoices.", "warn");
+      saveLiveOverlay();
+    }
     if (!pqSecHex) {
       res.status(400).json({ error: "Emergency freeze is not available on this workspace right now." });
       return;
@@ -1010,19 +1309,25 @@ app.post("/api/guardian/freeze", async (req, res) => {
 app.post("/api/guardian/recover", async (req, res) => {
   if (!rateLimitWrites(req, res)) return;
   try {
+    const recoveryKey = String(req.body?.recoveryKey || "");
     if (!writeEnabled) {
       const live = await loadLiveState();
       const sessionId = requireSessionId(req, res);
       if (!sessionId) return;
       const session = getSandboxSession(sessionId);
-      if (session.passkey && !hasLiveProof(String(req.headers["x-pay4all-proof"] || ""))) {
-        res.status(401).json({ error: "Confirm Face ID or fingerprint before this action." });
-        return;
-      }
-      const result = sandboxRecover(live, session);
+      const result = sandboxRecover(live, session, recoveryKey);
       res.json(sandboxResponse({ ...result, message: "Account recovered. Payouts are open again." }));
       return;
     }
+    const sessionId = requireSessionId(req, res);
+    if (!sessionId) return;
+    const overlay = getLiveOverlay(sessionId);
+    if (!overlay.recoveryKey || overlay.recoveryKey.replace(/\s+/g, "").toUpperCase() !== recoveryKey.replace(/\s+/g, "").toUpperCase()) {
+      res.status(400).json({ error: "That recovery key does not match. Enter the key you saved during setup." });
+      return;
+    }
+    overlay.frozenLocal = false;
+    saveLiveOverlay();
     if (!(await liveProof(req, res))) return;
     if (!pqSecHex) {
       res.status(400).json({ error: "Account recovery is not available on this workspace right now." });
@@ -1140,6 +1445,262 @@ app.post("/api/passkey/verify", async (req, res) => {
     res.json({ proof: token });
   } catch {
     res.status(401).json({ error: "Face ID or fingerprint could not be confirmed." });
+  }
+});
+
+app.get("/api/session", (req, res) => {
+  if (!rateLimitReads(req, res)) return;
+  const id = sessionIdFrom(req);
+  if (!id) {
+    res.json({ ok: false, expired: true });
+    return;
+  }
+  if (!writeEnabled) {
+    const exists = sessionExists(id);
+    const session = exists ? getSandboxSession(id) : null;
+    res.json({
+      ok: true,
+      exists,
+      setupComplete: Boolean(session?.setupComplete),
+      expired: !exists,
+    });
+    return;
+  }
+  res.json({ ok: true, exists: true, setupComplete: getLiveOverlay(id).setupComplete, expired: false });
+});
+
+app.get("/api/export.csv", async (req, res) => {
+  if (!rateLimitReads(req, res)) return;
+  try {
+    if (!writeEnabled) {
+      const sessionId = requireSessionId(req, res);
+      if (!sessionId) return;
+      const csv = csvReport(getSandboxSession(sessionId));
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", "attachment; filename=pay4all-tax-payment-report.csv");
+      res.send(csv);
+      return;
+    }
+    const live = await loadLiveState();
+    const rows = ["type,id,name,status,currency,local_amount,xlm_amount,business_xlm,tax_xlm,partner_xlm,date"];
+    for (const inv of live.invoices) {
+      rows.push(["invoice", inv.id, inv.customer, inv.paid ? "paid" : "open", "XLM", "", xlmFromStroops(inv.amount).toFixed(4), "", "", "", ""].join(","));
+    }
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", "attachment; filename=pay4all-tax-payment-report.csv");
+    res.send(rows.join("\n"));
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post("/api/invoices/:id/void", async (req, res) => {
+  if (!rateLimitWrites(req, res)) return;
+  try {
+    const invoiceId = clip(req.params.id, 20, "");
+    if (!writeEnabled) {
+      const sessionId = requireSessionId(req, res);
+      if (!sessionId) return;
+      const invoice = sandboxVoidInvoice(getSandboxSession(sessionId), invoiceId);
+      res.json(sandboxResponse({ invoice, message: `Invoice #${invoiceId} was cancelled.` }));
+      return;
+    }
+    if (!(await liveProof(req, res))) return;
+    const sessionId = requireSessionId(req, res);
+    if (!sessionId) return;
+    const overlay = getLiveOverlay(sessionId);
+    overlay.invoiceMeta[invoiceId] = { ...(overlay.invoiceMeta[invoiceId] || {}), status: "voided" };
+    logLiveActivity(overlay, `Invoice #${invoiceId} cancelled`, "Checkout link disabled.", "warn");
+    res.json({ ok: true, message: `Invoice #${invoiceId} was cancelled.` });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post("/api/invoices/:id/refund", async (req, res) => {
+  if (!rateLimitWrites(req, res)) return;
+  try {
+    const invoiceId = clip(req.params.id, 20, "");
+    if (!writeEnabled) {
+      const sessionId = requireSessionId(req, res);
+      if (!sessionId) return;
+      const invoice = sandboxRefundInvoice(getSandboxSession(sessionId), invoiceId);
+      res.json(sandboxResponse({ invoice, message: `Invoice #${invoiceId} was refunded.` }));
+      return;
+    }
+    res.status(400).json({ error: "Refunds in live mode need a dedicated on-chain refund. Use practice mode to try this flow." });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post("/api/vault/fill", async (req, res) => {
+  if (!rateLimitWrites(req, res)) return;
+  try {
+    if (writeEnabled) {
+      res.status(400).json({ error: "Fill test vault is only available in practice mode." });
+      return;
+    }
+    const sessionId = requireSessionId(req, res);
+    if (!sessionId) return;
+    const vault = sandboxFillVault(getSandboxSession(sessionId), 500);
+    res.json(sandboxResponse({ vault: vault.toString(), message: "Added 500 test XLM to the Payout Vault." }));
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post("/api/vault/transfer", async (req, res) => {
+  if (!rateLimitWrites(req, res)) return;
+  try {
+    const amountXlm = parseAmountXlm(req.body?.amountXlm);
+    if (!writeEnabled) {
+      const sessionId = requireSessionId(req, res);
+      if (!sessionId) return;
+      const vault = sandboxTransferToVault(getSandboxSession(sessionId), amountXlm);
+      res.json(sandboxResponse({ vault: vault.toString(), message: "Moved money from Business to the Payout Vault." }));
+      return;
+    }
+    res.status(400).json({ error: "Vault transfers in live mode use your real wallets. Use practice mode to try this helper." });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post("/api/links", async (req, res) => {
+  if (!rateLimitWrites(req, res)) return;
+  try {
+    const title = clip(req.body?.title, 80, "");
+    const currency = parseCurrency(req.body?.currency || "USD");
+    const localAmount = parseLocalAmount(req.body?.localAmount ?? req.body?.amount, currency);
+    if (!writeEnabled) {
+      const live = await loadLiveState();
+      const sessionId = requireSessionId(req, res);
+      if (!sessionId) return;
+      const session = getSandboxSession(sessionId);
+      const link = sandboxCreateLink(live, session, { title, localAmount, currency });
+      indexLinkCheckout(sessionId, link);
+      res.json(
+        sandboxResponse({
+          link,
+          checkoutToken: link.checkoutToken,
+          checkoutPath: `/checkout/${link.checkoutToken}`,
+          message: "Payment link is ready to share.",
+        })
+      );
+      return;
+    }
+    res.status(400).json({ error: "Reusable payment links are available in practice mode." });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post("/api/safety/limit", async (req, res) => {
+  if (!rateLimitWrites(req, res)) return;
+  try {
+    const amountXlm = parseAmountXlm(req.body?.amountXlm);
+    if (!writeEnabled) {
+      const sessionId = requireSessionId(req, res);
+      if (!sessionId) return;
+      const limit = sandboxSetSpendingLimit(getSandboxSession(sessionId), amountXlm);
+      res.json(sandboxResponse({ spendingLimit: limit.toString(), message: "Payout limit saved." }));
+      return;
+    }
+    if (!(await liveProof(req, res))) return;
+    const sessionId = requireSessionId(req, res);
+    if (!sessionId) return;
+    const overlay = getLiveOverlay(sessionId);
+    overlay.spendingLimit = String(Math.round(amountXlm * 10_000_000));
+    saveLiveOverlay();
+    res.json({ ok: true, spendingLimit: overlay.spendingLimit });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post("/api/recurring/:id/pause", async (req, res) => {
+  if (!rateLimitWrites(req, res)) return;
+  try {
+    if (!writeEnabled) {
+      const sessionId = requireSessionId(req, res);
+      if (!sessionId) return;
+      const schedule = sandboxPauseRecurring(getSandboxSession(sessionId), clip(req.params.id, 20, ""), true);
+      res.json(sandboxResponse({ schedule, message: "Payout paused." }));
+      return;
+    }
+    res.status(400).json({ error: "Pause is available in practice mode." });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post("/api/recurring/:id/resume", async (req, res) => {
+  if (!rateLimitWrites(req, res)) return;
+  try {
+    if (!writeEnabled) {
+      const sessionId = requireSessionId(req, res);
+      if (!sessionId) return;
+      const schedule = sandboxPauseRecurring(getSandboxSession(sessionId), clip(req.params.id, 20, ""), false);
+      res.json(sandboxResponse({ schedule, message: "Payout resumed." }));
+      return;
+    }
+    res.status(400).json({ error: "Resume is available in practice mode." });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post("/api/recurring/:id/cancel", async (req, res) => {
+  if (!rateLimitWrites(req, res)) return;
+  try {
+    if (!writeEnabled) {
+      const sessionId = requireSessionId(req, res);
+      if (!sessionId) return;
+      const schedule = sandboxCancelRecurring(getSandboxSession(sessionId), clip(req.params.id, 20, ""));
+      res.json(sandboxResponse({ schedule, message: "Payout cancelled." }));
+      return;
+    }
+    res.status(400).json({ error: "Cancel is available in practice mode." });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post("/api/recurring/:id/edit", async (req, res) => {
+  if (!rateLimitWrites(req, res)) return;
+  try {
+    if (!writeEnabled) {
+      const sessionId = requireSessionId(req, res);
+      if (!sessionId) return;
+      const schedule = sandboxEditRecurring(getSandboxSession(sessionId), clip(req.params.id, 20, ""), {
+        label: req.body?.label,
+        amountXlm: req.body?.amountXlm != null ? Number(req.body.amountXlm) : undefined,
+        recipient: req.body?.recipient,
+        cadence: req.body?.cadence,
+      });
+      res.json(sandboxResponse({ schedule, message: "Payout updated." }));
+      return;
+    }
+    res.status(400).json({ error: "Edit is available in practice mode." });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post("/api/recurring/:id/simulate-due", async (req, res) => {
+  if (!rateLimitWrites(req, res)) return;
+  try {
+    if (writeEnabled) {
+      res.status(400).json({ error: "Simulate due date is only available in practice mode." });
+      return;
+    }
+    const sessionId = requireSessionId(req, res);
+    if (!sessionId) return;
+    const schedule = sandboxSimulateDue(getSandboxSession(sessionId), clip(req.params.id, 20, ""));
+    res.json(sandboxResponse({ schedule, message: "Due date simulated. You can send this payout now." }));
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
   }
 });
 
