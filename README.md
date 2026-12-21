@@ -1,32 +1,51 @@
 # Pay4All
 
-**Passkey Business Checkout, Protocol 30 Muxed Auto-Split, Recurring Payouts, Multi-Oracle Price Guard & Post-Quantum ML-DSA-44 Emergency Recovery on Stellar.**
+**Passkey business checkout, automatic payment splits, recurring payouts, multi-oracle price safety, and post-quantum emergency recovery on Stellar Protocol 30.**
 
-Built for **Stellar Hacks: Full Orbit (2026)** on **Stellar Protocol 30 ("Bell")** using `soroban-sdk 30.1.0`, `stellar-cli 30.1.0`, and `@stellar/stellar-sdk 17.5.0`.
+Pay4All is a Stellar Protocol 30 ("Bell") Soroban app with a dark smoked Liquid Glass web workspace. Merchants sign in with Face ID or a fingerprint, create invoices, share a private customer checkout, and keep business money organized across four wallets.
 
 ---
 
-## What Pay4All Solves
+## What Pay4All Does
 
-Freelancers, agencies, and global small businesses using crypto for invoicing still face four painful gaps:
-1. **Messy payment reconciliation** — sharing one wallet address mixes up customer payments unless every invoice deploys a separate contract or relies on fragile memos.
-2. **Manual accounting & payouts** — business owners have to manually split every payment into operating cash, tax savings, and partner shares, and manually send recurring contractor or family transfers.
-3. **Single-oracle price risk** — trusting a single price feed exposes automated settlements to flash glitches or manipulation.
-4. **Key-loss & future quantum risk** — losing a phone or signing key means losing treasury control with no future-proof emergency freeze.
+Freelancers, agencies, and small businesses that invoice in crypto still run into four everyday problems:
 
-**Pay4All** brings all four together into one cohesive Protocol 30 Soroban router + Passkey-ready web dashboard:
-- **Protocol 30 Muxed Contract Addresses (`W...`)**: Every invoice gets its own unique `W...` deposit address encoding `(router_contract_id, invoice_id)` on a single deployed router contract.
-- **Atomic Auto-Split Settlement**: Paying an invoice splits funds atomically in one transaction (e.g., **70% Main Business / 20% Tax Savings / 10% Partner**, with zero rounding dust).
-- **Scheduled Recurring Payouts**: On-chain schedules for monthly contractor pay, subscriptions, or family support — gated by the same freeze and oracle safety checks.
-- **3-Feed Multi-Oracle Price Guard & On-Chain Circuit Breaker**: Makes 3 cross-contract SEP-40 `lastprice()` calls, computes the exact median, rejects stale or >5% outlier feeds, and trips an on-chain circuit breaker that blocks settlement with 0 funds moved.
-- **Protocol 30 Native Post-Quantum Freeze & Recovery (`ml_dsa_44_verify`)**: A backup guardian holds a **NIST FIPS 204 ML-DSA-44** post-quantum key (1,312-byte public key, 2,420-byte signature) verified natively by Soroban Protocol 30's `env.crypto().ml_dsa_44_verify` to freeze payouts and rotate ownership.
-- **Passkey (`secp256r1`) + Fee-Sponsored UX**: Users bind a WebAuthn P-256 Passkey on-chain (`env.crypto().secp256r1_verify`) and submit transactions wrapped in real Stellar **Fee-Bump Transactions** so end users pay 0 XLM in gas.
+1. **Messy payment matching** — one shared wallet address mixes customer payments unless every invoice uses a separate contract or a fragile memo.
+2. **Manual accounting and payouts** — owners still split each payment into operating cash, tax, and partner shares, then send recurring contractor or family transfers by hand.
+3. **Single-oracle price risk** — trusting one price feed leaves automated settlement exposed to a bad tick or a manipulated quote.
+4. **Lost keys and future quantum risk** — losing a phone or signing key can lock the treasury, with no future-proof emergency freeze.
+
+Pay4All puts those pieces in one Protocol 30 router and a Passkey-ready workspace:
+
+- **Protocol 30 Muxed Contract Addresses (`W...`)**: each invoice gets a unique `W...` deposit address that encodes `(router_contract_id, invoice_id)` on one deployed router.
+- **Atomic auto-split settlement**: paying an invoice splits funds in one transaction (for example **70% Business / 20% Tax / 10% Partner**).
+- **Scheduled recurring payouts**: daily, weekly, or monthly payouts from the Payout Vault, gated by freeze and price-safety checks.
+- **3-feed multi-oracle price guard and on-chain circuit breaker**: three SEP-40 `lastprice()` reads, an exact median, stale and >5% outlier rejection, and a circuit breaker that blocks settlement with 0 funds moved.
+- **Protocol 30 native post-quantum freeze and recovery (`ml_dsa_44_verify`)**: a backup guardian holds a **NIST FIPS 204 ML-DSA-44** key (1,312-byte public key, 2,420-byte signature) verified by Soroban `env.crypto().ml_dsa_44_verify`.
+- **Passkey (`secp256r1`) and fee-sponsored UX**: WebAuthn P-256 Passkeys can be registered on-chain (`env.crypto().secp256r1_verify`), and Testnet writes can be wrapped in Stellar **Fee-Bump Transactions** so the end user pays 0 XLM in network fees.
+
+---
+
+## The Workspace
+
+The merchant app uses five tabs: **Home**, **Invoices**, **Payouts**, **Safety**, and **Settings**. The UI is a dark smoked Liquid Glass layout with charcoal translucent panels, white text, and thin hairline rims.
+
+- **Passkey / Face ID sign-in**: create or reopen a workspace with Face ID or a fingerprint. No password.
+- **Four business wallets**: **Business**, **Tax**, **Partner**, and **Payout Vault**. Home and Settings show these balances and recent cash flow.
+- **Invoices**: create a request in **USD**, **GBP**, **EUR**, or **NGN**. Pay4All converts the local amount to XLM at the live median price. Optional due dates, notes, saved customers, and a custom split for that invoice.
+- **Private Customer Checkout**: each invoice or reusable payment link opens `/checkout/<token>` with a scannable SVG QR code, local currency plus live XLM, **Connect Wallet**, then **Approve & Pay**. After payment, the customer can print or save a receipt.
+- **Payment links**: reusable checkout links for a named offer, with a payment count.
+- **Invoice actions**: copy a checkout link or reminder, cancel / void an unpaid invoice, or refund a paid invoice.
+- **CSV Tax & Payment Report**: export invoices, payouts, and wallet activity from Home, Invoices, or Settings.
+- **Payouts**: schedule a payout, save contacts, transfer from Business to the Payout Vault, pause, edit, or cancel a schedule, and send when the payout is due.
+- **Payout spending limit**: Safety stores a max single-payout limit. Sending above that limit asks for confirmation.
+- **Emergency Freeze + offline Recovery Key**: freeze pauses payouts and settings while customers can still pay invoices. Recover with the saved recovery key.
 
 ---
 
 ## Live Stellar Testnet Deployment (Verified)
 
-All contracts below are genuinely compiled, deployed, and verified on **Stellar Testnet** (manifest in [`deployments/testnet.json`](./deployments/testnet.json)):
+All contracts below are compiled, deployed, and verified on **Stellar Testnet** (manifest in [`deployments/testnet.json`](./deployments/testnet.json)):
 
 | Contract | Testnet Contract ID | Explorer |
 | --- | --- | --- |
@@ -52,34 +71,75 @@ All contracts below are genuinely compiled, deployed, and verified on **Stellar 
 
 ---
 
-## Quick Start (One-Command Judge Demo)
+## How to Run
 
 ### Prerequisites
-- **Node.js 22.12+** (tested on Node 24)
-- **Rust** + `wasm32v1-none` target & **Stellar CLI 30.1.0** (only needed if recompiling/redeploying contracts)
 
-### 1. Run the published-style demo (no secrets required)
+- **Node.js 22+**
+- **Rust**, the `wasm32v1-none` target, and **Stellar CLI** are optional. Install them only if you need to recompile or redeploy the Soroban contracts.
+
+### Local start
+
 ```bash
-npm install
-npm run build
-npm start
+npm install && npm run build && npm start
 ```
-Open **http://localhost:3000**. The production server serves the built dashboard and `/api/*` together. It reads live Stellar Testnet state from `https://soroban-testnet.stellar.org` using the public IDs in `deployments/testnet.json`. If write keys are not set, every dashboard button still works in a clearly labeled preview mode. Preview actions stay in the current browser session and do not move Testnet funds. The 9 verified live transactions remain linked on the Live proofs tab.
 
-### 2. Local development
+Open **http://localhost:3000**. The production server serves the built workspace and `/api/*` together. It reads live Stellar Testnet state from `https://soroban-testnet.stellar.org` using the public IDs in `deployments/testnet.json`.
+
+If write keys are not configured, the workspace runs in **Practice mode**. Actions use test money, persist with the workspace, and do not move Testnet funds.
+
+### Local development
+
 ```bash
 ./scripts/demo.sh
 ```
-Open **http://localhost:5173**. The Vite dashboard proxies `/api` to the Express server on port 3000.
 
-### 3. Enable Interactive Live Testnet Writes (Fresh Funded Testnet Instance)
-To send real Testnet transactions from the dashboard against freshly funded Testnet accounts:
+Open **http://localhost:5173**. The Vite workspace proxies `/api` to the Express server on port 3000.
+
+### Environment variables
+
+Copy [`.env.example`](./.env.example) to `.env` only when you need live Testnet writes. Names and purpose only:
+
+| Variable | Purpose |
+| --- | --- |
+| `PORT` | HTTP port for `npm start` (defaults to `3000`) |
+| `HOST` | Bind address (defaults to `0.0.0.0`) |
+| `STELLAR_RPC_URL` | Soroban RPC endpoint (defaults to Stellar Testnet) |
+| `ROUTER_CONTRACT_ID` | Pay4All router contract ID |
+| `TOKEN_SAC_ID` | Native XLM SAC contract ID |
+| `FEED_1_ID` | Price feed #1 contract ID |
+| `FEED_2_ID` | Price feed #2 contract ID |
+| `FEED_3_ID` | Price feed #3 contract ID, used for admin price updates |
+| `OWNER_SECRET` | Testnet owner signing key for live writes |
+| `SPONSOR_SECRET` | Testnet fee-bump sponsor signing key |
+| `PAYER_SECRET` | Testnet payer signing key for live invoice settlement |
+| `MAIN_WALLET_PUBLIC` | Public Business wallet address |
+| `TAX_WALLET_PUBLIC` | Public Tax wallet address |
+| `PARTNER_WALLET_PUBLIC` | Public Partner wallet address |
+| `CONTRACTOR_WALLET_PUBLIC` | Public payout recipient address used by practice helpers |
+| `PQ_GUARDIAN_SECRET_HEX` | ML-DSA-44 guardian secret used for live freeze and recovery |
+| `PQ_GUARDIAN_PUBLIC_HEX` | ML-DSA-44 guardian public key |
+| `PAY4ALL_OWNER_PASSKEY_HEX` | Uncompressed P-256 owner passkey that must sign live-write challenges |
+| `PAY4ALL_OWNER_EMAIL` | Verified owner email required for live writes on a hosted app |
+| `PAY4ALL_OWNER_USER_ID` | Verified owner user id required for live writes on a hosted app |
+| `PAY4ALL_STORE_PATH` | Disk path for persisted practice workspaces |
+
+Never commit `.env` or any Stellar secret key (`S...`) or ML-DSA private key.
+
+### Optional contract and Testnet commands
+
 ```bash
-npm run contracts:test      # Run all 8 Soroban Rust unit & integration tests
-npm run contracts:build     # Build release wasm32v1-none contracts
-npm run deploy:testnet      # Auto-funds 7 Testnet accounts via Friendbot, deploys all 4 contracts, runs E2E proofs, writes local .env
-npm run demo                # Launch API (:3000) + Web Dashboard (:5173)
+npm run contracts:test      # Run the Soroban unit and integration tests
+npm run contracts:build     # Compile release wasm32v1-none contracts
+npm run deploy:testnet      # Fund Testnet accounts, deploy contracts, run live proofs, write local .env
+npm test                    # Run the Node API and workspace tests
 ```
+
+`npm run deploy:testnet` needs Rust and the Stellar CLI. After a fresh deploy, `npm run demo` starts the API and the Vite workspace together.
+
+### Render
+
+[`render.yaml`](./render.yaml) defines a free Node web service named `pay4all`. Connect the `main` branch on Render and deploy. The service builds with `npm install && npm run build` and starts with `npm start` on Node 22.
 
 ---
 
@@ -92,38 +152,45 @@ Pay4all/
 │   └── price_feed/          # SEP-40 compatible price feed contract (deployed x3 as independent feeds)
 ├── server/
 │   ├── stellar.ts           # Shared Protocol 30 SDK helper (W... MuxedContract encoding, Fee-Bump sponsorship, FIPS 204 ML-DSA-44)
-│   └── index.ts             # Express API + Testnet Fee-Bump Sponsor Relayer
-├── web/                     # Vite + React + TypeScript interactive dashboard with WebAuthn Passkey binding
+│   ├── sandbox.ts           # Practice-mode workspace, checkout, vault, refunds, and recovery
+│   └── index.ts             # Express API, session binding, and Testnet Fee-Bump sponsor relayer
+├── web/                     # Vite + React + TypeScript workspace with Face ID / Passkey sign-in
 ├── scripts/
-│   ├── deploy-testnet.ts    # Automated Friendbot funding, WASM deploy & live E2E verification
+│   ├── deploy-testnet.ts    # Friendbot funding, WASM deploy, and live Testnet verification
 │   ├── verify-testnet.ts    # Read-only live Testnet RPC state verifier
-│   └── demo.sh              # One-command judge demo launcher
-└── deployments/
-    └── testnet.json         # Public deployment manifest & verifiable tx hashes (no secrets)
+│   └── demo.sh              # Local API + Vite workspace launcher
+├── deployments/
+│   └── testnet.json         # Public deployment manifest and verified tx hashes (no secrets)
+└── render.yaml              # Free Render Node web service for main
 ```
 
 ---
 
-## Honest Disclosure: What Is Wired On-Chain vs. Demo Helpers
+## Testnet & Practice Mode
 
-We follow the hackathon rule strictly: *"Anything the judges can't confirm counts as not done, so be upfront about what's finished."*
+Pay4All talks to **Stellar Protocol 30 Testnet**. The following behavior is implemented in the deployed Soroban contracts and verified by the transactions above:
 
-- **100% Real On-Chain (Protocol 30 Soroban Testnet):**
-  - Protocol 30 `MuxedAddress` (`W...` muxed contract address) parsing and validation inside `pay_invoice`.
-  - Atomic multi-bucket token splitting via Stellar's native XLM SAC (`token::Client::transfer`).
-  - Cross-contract 3-feed SEP-40 `lastprice()` oracle reads, exact median calculation, staleness & outlier deviation checks, and persistent on-chain circuit breaker tripping/resetting.
-  - On-chain scheduled recurring payouts with interval enforcement and freeze/breaker gating.
-  - Native Protocol 30 **NIST FIPS 204 ML-DSA-44** post-quantum signature verification (`env.crypto().ml_dsa_44_verify`) for emergency freeze and owner recovery with replay-protected nonces.
-  - Real Stellar **Fee-Bump Transactions** (`TransactionBuilder.buildFeeBumpTransaction`) sponsoring network fees on Testnet.
-  - On-chain WebAuthn `secp256r1` Passkey public key registration and native `env.crypto().secp256r1_verify`.
-- **Demo Helpers (for fast, repeatable judge testing):**
-  - The 3 deployed price feeds implement the standard SEP-40 `lastprice()` interface (compatible with Reflector/RedStone/Pyth adapters) and are admin-updatable on Testnet specifically so judges can click **"Simulate Bad Price (+25%)"** and watch the real on-chain circuit breaker trip without waiting for a real market crash.
-  - In local interactive mode (`npm run deploy:testnet`), the Express server holds freshly generated **Testnet-only** keys in gitignored `.env` to sign demo payer/owner/guardian actions in one click. In production, the owner signs via a Passkey smart account and the guardian holds the ML-DSA-44 key offline.
-  - The hosted demo does **not** ask visitors for secrets. When `OWNER_SECRET`, `SPONSOR_SECRET`, `PAYER_SECRET`, and `PQ_GUARDIAN_SECRET_HEX` are unset, interactive buttons run in preview mode while the page continues to show live Testnet contract state and the verified transaction links.
-  - If a judge runs the dashboard in a headless browser without a hardware WebAuthn authenticator, the Passkey button cleanly falls back to WebCrypto P-256 so the on-chain `register_passkey` flow can still be tested end to end.
+- Protocol 30 `MuxedAddress` (`W...`) parsing and validation inside `pay_invoice`.
+- Atomic multi-bucket token splits through Stellar's native XLM SAC (`token::Client::transfer`).
+- Cross-contract 3-feed SEP-40 `lastprice()` reads, exact median calculation, staleness and outlier checks, and a persistent on-chain circuit breaker.
+- On-chain scheduled recurring payouts with interval enforcement and freeze / breaker gating.
+- Native Protocol 30 **NIST FIPS 204 ML-DSA-44** signature verification (`env.crypto().ml_dsa_44_verify`) for emergency freeze and owner recovery, with replay-protected nonces.
+- Stellar **Fee-Bump Transactions** (`TransactionBuilder.buildFeeBumpTransaction`) that sponsor Testnet network fees.
+- On-chain WebAuthn `secp256r1` Passkey public key registration and native `env.crypto().secp256r1_verify`.
+
+When `OWNER_SECRET`, `SPONSOR_SECRET`, `PAYER_SECRET`, and `PAY4ALL_OWNER_PASSKEY_HEX` are not all set, the app stays in **Practice mode**. Practice mode is for safe local and public testing:
+
+- The workspace uses test money. Customer checkout can connect a practice wallet, then **Approve & Pay**.
+- Workspace state, invoices, payment links, payouts, and activity persist across reloads.
+- No Testnet funds move.
+- If the browser has no Face ID or fingerprint authenticator, sign-in offers **Continue in practice mode**. Passkeys themselves are WebAuthn `secp256r1` (P-256) credentials.
+
+The three Testnet price feeds implement SEP-40 `lastprice()` and remain admin-updatable. Safety can raise Feed #3 by 25% with **Test a bad price**, which trips the real on-chain circuit breaker when live writes are enabled, then restore the feed and resume payments. In Practice mode the same controls pause and restore checkout with test prices.
+
+Live Testnet writes, when configured, also require the configured app owner. Public checkout cannot authorize a live payment.
 
 ---
 
 ## Acknowledgments
 
-Pay4All was developed by Prisca Chidimma (`@priscaa40`) with AI coding assistance from Cursor Agent.
+Pay4All was developed by Prisca Chidimma (@priscaa40) with AI coding assistance from Cursor Agent.
