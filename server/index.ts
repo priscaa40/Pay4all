@@ -27,6 +27,10 @@ import {
   getSandboxSession,
   normalizeSessionId,
   resetSandboxSession,
+  checkoutPayload,
+  indexCheckout,
+  isStellarAddress,
+  lookupCheckout,
   sandboxCreateInvoice,
   sandboxCreateRecurring,
   sandboxExecuteRecurring,
@@ -35,12 +39,22 @@ import {
   sandboxRecover,
   sandboxRegisterPasskey,
   sandboxRestore,
+  sandboxSaveWorkspace,
   sandboxSetSplits,
   sandboxSimulateBadPrice,
   type LiveState,
   type SplitRule,
 } from "./sandbox.js";
-import { hasLiveProof, issueChallenge, ownerVerifyKey, parseOwnerPublicKey, verifyOwnerSignature } from "./signer-auth.js";
+import {
+  consumeChallenge,
+  hasLiveProof,
+  issueChallenge,
+  issueProof,
+  ownerVerifyKey,
+  parseOwnerPublicKey,
+  verifyOwnerSignature,
+} from "./signer-auth.js";
+import { verifyWebAuthnAssertion } from "./webauthn.js";
 
 function resolveRoot(): string {
   const starts = [process.cwd(), import.meta.dirname, resolve(import.meta.dirname, "..")];
@@ -94,6 +108,7 @@ app.set("json replacer", (_key: string, value: unknown) =>
 );
 
 const writeHits = new Map<string, { count: number; resetAt: number }>();
+const readHits = new Map<string, { count: number; resetAt: number }>();
 
 function clientKey(req: express.Request): string {
   return String(req.headers["x-pay4all-session"] || req.ip || "anon");
@@ -110,6 +125,22 @@ function rateLimitWrites(req: express.Request, res: express.Response): boolean {
   current.count += 1;
   if (current.count > 40) {
     res.status(429).json({ error: "Too many actions. Please wait a minute and try again." });
+    return false;
+  }
+  return true;
+}
+
+function rateLimitReads(req: express.Request, res: express.Response): boolean {
+  const key = `read:${clientKey(req)}`;
+  const now = Date.now();
+  const current = readHits.get(key);
+  if (!current || now > current.resetAt) {
+    readHits.set(key, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  current.count += 1;
+  if (current.count > 90) {
+    res.status(429).json({ error: "Too many requests. Please wait a minute and try again." });
     return false;
   }
   return true;
@@ -151,22 +182,50 @@ function splitRulesFromBody(body: unknown): SplitRule[] {
   for (const rule of rules) {
     const label = String((rule as { label?: unknown })?.label || "").trim().toUpperCase();
     if (label !== "MAIN" && label !== "TAX" && label !== "PARTNER") {
-      throw new Error("Splits can only go to the business, tax, and partner balances.");
+      throw new Error("Payments can only be shared with the business, tax, and partner wallets.");
     }
-    if (seen.has(label)) throw new Error("Each split can only be set once.");
+    if (seen.has(label)) throw new Error("Each share can only be set once.");
     seen.add(label);
     const bps = Number((rule as { bps?: unknown })?.bps);
     if (!Number.isInteger(bps) || bps < 0 || bps > 10_000) {
-      throw new Error("Split percentages must add up to exactly 100%.");
+      throw new Error("Payment shares must add up to exactly 100%.");
     }
-    const recipient = wallets[label];
-    if (!recipient) throw new Error("This workspace is missing a balance address.");
+    const requested = String((rule as { recipient?: unknown })?.recipient || "").trim();
+    const recipient = requested || wallets[label];
+    if (!recipient || !isStellarAddress(recipient)) {
+      throw new Error("Enter valid Stellar wallet addresses for business, tax, and partner.");
+    }
     parsed.push({ label, recipient, bps });
   }
   if (parsed.length !== 3) throw new Error("Set the business, tax, and partner shares.");
   const total = parsed.reduce((sum, rule) => sum + rule.bps, 0);
-  if (total !== 10_000) throw new Error("Split percentages must add up to exactly 100%.");
+  if (total !== 10_000) throw new Error("Payment shares must add up to exactly 100%.");
   return parsed;
+}
+
+function requestOrigin(req: express.Request): string | undefined {
+  const origin = req.headers.origin;
+  if (typeof origin === "string" && origin) return origin;
+  const host = req.headers.host;
+  if (!host) return undefined;
+  const proto = String(req.headers["x-forwarded-proto"] || "http");
+  return `${proto}://${host}`;
+}
+
+function cadenceToSecs(cadence: unknown, intervalSecs: unknown): { cadence: "daily" | "weekly" | "monthly"; secs: number } {
+  const value = String(cadence || "").toLowerCase();
+  if (value === "weekly") return { cadence: "weekly", secs: 604_800 };
+  if (value === "monthly") return { cadence: "monthly", secs: 2_592_000 };
+  if (value === "daily") return { cadence: "daily", secs: 86_400 };
+  const secs = Number(intervalSecs);
+  if (secs >= 2_000_000) return { cadence: "monthly", secs: 2_592_000 };
+  if (secs >= 400_000) return { cadence: "weekly", secs: 604_800 };
+  return { cadence: "daily", secs: 86_400 };
+}
+
+function liveSymbol(label: string): string {
+  const cleaned = label.replace(/[^A-Za-z0-9_]/g, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
+  return (cleaned || "Payout").slice(0, 32);
 }
 
 function contractorWallet(): string {
@@ -429,11 +488,13 @@ function sandboxResponse(extra: Record<string, unknown> = {}) {
   };
 }
 
-app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, writeEnabled, mode: writeEnabled ? "live" : "sandbox" });
+app.get("/api/health", (req, res) => {
+  if (!rateLimitReads(req, res)) return;
+  res.json({ ok: true, writeEnabled, mode: writeEnabled ? "live" : "sandbox", network: "Stellar Testnet" });
 });
 
 app.get("/api/state", async (req, res) => {
+  if (!rateLimitReads(req, res)) return;
   try {
     const live = await loadLiveState();
     if (writeEnabled) {
@@ -445,6 +506,76 @@ app.get("/api/state", async (req, res) => {
   } catch (err: any) {
     console.error("/api/state error:", err);
     res.status(500).json({ error: "Could not load Pay4All right now. Please try again." });
+  }
+});
+
+app.post("/api/workspace", async (req, res) => {
+  if (!rateLimitWrites(req, res)) return;
+  try {
+    const businessName = clip(req.body?.businessName, 80, "");
+    const wallets = {
+      main: String(req.body?.wallets?.main || req.body?.mainWallet || "").trim(),
+      tax: String(req.body?.wallets?.tax || req.body?.taxWallet || "").trim(),
+      partner: String(req.body?.wallets?.partner || req.body?.partnerWallet || "").trim(),
+    };
+    const rules = splitRulesFromBody({
+      rules: [
+        { label: "MAIN", recipient: wallets.main, bps: Math.round(Number(req.body?.shares?.main ?? req.body?.mainPct) * 100) },
+        { label: "TAX", recipient: wallets.tax, bps: Math.round(Number(req.body?.shares?.tax ?? req.body?.taxPct) * 100) },
+        { label: "PARTNER", recipient: wallets.partner, bps: Math.round(Number(req.body?.shares?.partner ?? req.body?.partnerPct) * 100) },
+      ],
+    });
+    if (!writeEnabled) {
+      const live = await loadLiveState();
+      const sessionId = requireSessionId(req, res);
+      if (!sessionId) return;
+      const session = getSandboxSession(sessionId);
+      const saved = sandboxSaveWorkspace(live, session, { businessName, wallets, rules });
+      res.json(sandboxResponse({ ...saved, message: "Workspace saved." }));
+      return;
+    }
+    res.json({ ok: true, businessName, wallets, rules });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.get("/api/checkout/:token", async (req, res) => {
+  if (!rateLimitReads(req, res)) return;
+  try {
+    const found = lookupCheckout(req.params.token);
+    if (!found) {
+      res.status(404).json({ error: "This checkout link is no longer available." });
+      return;
+    }
+    const live = await loadLiveState();
+    res.json(checkoutPayload(live, found.session, found.invoice));
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post("/api/checkout/:token/pay", async (req, res) => {
+  if (!rateLimitWrites(req, res)) return;
+  try {
+    const found = lookupCheckout(req.params.token);
+    if (!found) {
+      res.status(404).json({ error: "This checkout link is no longer available." });
+      return;
+    }
+    const live = await loadLiveState();
+    const outcome = sandboxPayInvoice(live, found.session, found.invoice.id);
+    res.json(
+      sandboxResponse({
+        outcome,
+        checkout: checkoutPayload(live, found.session, found.invoice),
+        message: outcome.settled
+          ? `Payment received by ${found.session.businessName || "the business"}.`
+          : "This payment was held because price protection paused it. No money moved.",
+      })
+    );
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
   }
 });
 
@@ -463,7 +594,7 @@ app.post("/api/passkey/register", async (req, res) => {
   if (!rateLimitWrites(req, res)) return;
   try {
     const credentialIdHex = clip(req.body?.credentialIdHex, 256, "");
-    const publicKeyHex = clip(req.body?.publicKeyHex, 200, "");
+    const publicKeyHex = clip(req.body?.publicKeyHex, 400, "");
     if (!writeEnabled) {
       const live = await loadLiveState();
       const sessionId = requireSessionId(req, res);
@@ -504,7 +635,7 @@ app.post("/api/splits", async (req, res) => {
       if (!sessionId) return;
       const session = getSandboxSession(sessionId);
       const saved = sandboxSetSplits(live, session, rules);
-      res.json(sandboxResponse({ rules: saved, message: "Payment split updated." }));
+      res.json(sandboxResponse({ rules: saved, message: "Payment shares saved." }));
       return;
     }
     if (!liveProof(req, res)) return;
@@ -534,19 +665,26 @@ app.post("/api/splits", async (req, res) => {
 app.post("/api/invoices", async (req, res) => {
   if (!rateLimitWrites(req, res)) return;
   try {
-    const customer = clip(req.body?.customer, 80, "Walk-in Client");
-    const memoNote = clip(req.body?.memoNote, 120, "Invoice");
+    const customer = clip(req.body?.customer, 80, "");
+    const memoNote = clip(req.body?.memoNote, 120, "");
+    if (!customer) {
+      res.status(400).json({ error: "Enter a customer name." });
+      return;
+    }
     const amountXlm = parseAmountXlm(req.body?.amountXlm);
     if (!writeEnabled) {
       const live = await loadLiveState();
       const sessionId = requireSessionId(req, res);
       if (!sessionId) return;
       const session = getSandboxSession(sessionId);
-      const invoice = sandboxCreateInvoice(live, session, { customer, amountXlm, memoNote });
+      const invoice = sandboxCreateInvoice(live, session, { customer, amountXlm, memoNote: memoNote || "Invoice" });
+      indexCheckout(sessionId, invoice);
       res.json(
         sandboxResponse({
           invoice,
-          message: `Invoice #${invoice.id} created with its own payment address.`,
+          checkoutToken: invoice.checkoutToken,
+          checkoutPath: `/checkout/${invoice.checkoutToken}`,
+          message: `Invoice #${invoice.id} is ready to share.`,
         })
       );
       return;
@@ -593,7 +731,7 @@ app.post("/api/invoices/:id/pay", async (req, res) => {
           muxedAddress: outcome.muxedAddress,
           outcome,
           message: outcome.settled
-            ? `Invoice #${invoiceId} paid and split automatically.`
+            ? `Invoice #${invoiceId} was paid.`
             : `Payment for invoice #${invoiceId} was held. No money moved.`,
         })
       );
@@ -698,22 +836,33 @@ app.post("/api/oracles/restore", async (req, res) => {
 app.post("/api/recurring", async (req, res) => {
   if (!rateLimitWrites(req, res)) return;
   try {
-    const label = clip(req.body?.label, 9, "PAYOUT");
+    const label = clip(req.body?.label, 40, "");
+    if (!label) {
+      res.status(400).json({ error: "Enter a payout name." });
+      return;
+    }
     const amountXlm = parseAmountXlm(req.body?.amountXlm);
-    const intervalSecs = Math.max(10, Math.min(86_400, Number(req.body?.intervalSecs) || 60));
+    const { cadence, secs: intervalSecs } = cadenceToSecs(req.body?.cadence, req.body?.intervalSecs);
+    const requestedRecipient = String(req.body?.recipient || "").trim();
     if (!writeEnabled) {
       const live = await loadLiveState();
       const sessionId = requireSessionId(req, res);
       if (!sessionId) return;
       const session = getSandboxSession(sessionId);
-      const schedule = sandboxCreateRecurring(live, session, { label, amountXlm, intervalSecs });
-      res.json(sandboxResponse({ schedule, message: "Recurring payout scheduled." }));
+      const schedule = sandboxCreateRecurring(live, session, {
+        label,
+        amountXlm,
+        intervalSecs,
+        recipient: requestedRecipient,
+        cadence,
+      });
+      res.json(sandboxResponse({ schedule, message: "Payout schedule saved." }));
       return;
     }
     if (!liveProof(req, res)) return;
-    const recipient = contractorWallet();
-    if (!recipient) {
-      res.status(400).json({ error: "This workspace is missing a payout address." });
+    const recipient = requestedRecipient || contractorWallet();
+    if (!recipient || !isStellarAddress(recipient)) {
+      res.status(400).json({ error: "Enter a valid recipient wallet address." });
       return;
     }
     const stroops = BigInt(Math.round(amountXlm * 10_000_000));
@@ -721,7 +870,7 @@ app.post("/api/recurring", async (req, res) => {
       contractId: ROUTER_ID,
       method: "create_recurring",
       args: [
-        scSymbol(label.toUpperCase().slice(0, 9)),
+        scSymbol(liveSymbol(label)),
         scAddress(recipient),
         scI128(stroops),
         scU64(BigInt(intervalSecs)),
@@ -778,6 +927,10 @@ app.post("/api/guardian/freeze", async (req, res) => {
       const sessionId = requireSessionId(req, res);
       if (!sessionId) return;
       const session = getSandboxSession(sessionId);
+      if (session.passkey && !hasLiveProof(String(req.headers["x-pay4all-proof"] || ""))) {
+        res.status(401).json({ error: "Confirm Face ID or fingerprint before this action." });
+        return;
+      }
       const result = sandboxFreeze(live, session, reason);
       res.json(
         sandboxResponse({
@@ -826,6 +979,10 @@ app.post("/api/guardian/recover", async (req, res) => {
       const sessionId = requireSessionId(req, res);
       if (!sessionId) return;
       const session = getSandboxSession(sessionId);
+      if (session.passkey && !hasLiveProof(String(req.headers["x-pay4all-proof"] || ""))) {
+        res.status(401).json({ error: "Confirm Face ID or fingerprint before this action." });
+        return;
+      }
       const result = sandboxRecover(live, session);
       res.json(sandboxResponse({ ...result, message: "Account recovered. Payouts are open again." }));
       return;
@@ -861,30 +1018,83 @@ app.post("/api/guardian/recover", async (req, res) => {
   }
 });
 
-app.get("/api/passkey/challenge", (_req, res) => {
-  if (!writeEnabled) {
-    res.json({ sandbox: true });
-    return;
-  }
+app.get("/api/passkey/challenge", (req, res) => {
+  if (!rateLimitReads(req, res)) return;
   res.json(issueChallenge());
 });
 
 app.post("/api/passkey/verify", async (req, res) => {
   if (!rateLimitWrites(req, res)) return;
-  if (!writeEnabled || !ownerPublicKey) {
-    res.json({ sandbox: true });
-    return;
-  }
   try {
+    const challengeId = String(req.body?.challengeId || "");
+    const clientDataJSONHex = String(req.body?.clientDataJSONHex || "");
+    const authenticatorDataHex = String(req.body?.authenticatorDataHex || "");
+    const signatureHex = String(req.body?.signatureHex || "");
+
+    if (!writeEnabled) {
+      const sessionId = requireSessionId(req, res);
+      if (!sessionId) return;
+      const session = getSandboxSession(sessionId);
+      if (!session.passkey?.publicKeyHex) {
+        res.status(401).json({ error: "Face ID or fingerprint is not set up on this workspace yet." });
+        return;
+      }
+      const challenge = consumeChallenge(challengeId);
+      if (!challenge) {
+        res.status(401).json({ error: "Face ID or fingerprint could not be confirmed. Try again." });
+        return;
+      }
+      const ok = verifyWebAuthnAssertion({
+        publicKeyHex: session.passkey.publicKeyHex,
+        challengeHex: challenge.toString("hex"),
+        clientDataJSONHex,
+        authenticatorDataHex,
+        signatureHex,
+        expectedOrigin: requestOrigin(req),
+      });
+      if (!ok) {
+        res.status(401).json({ error: "Face ID or fingerprint could not be confirmed. Try again." });
+        return;
+      }
+      res.json({ proof: issueProof(), sandbox: true });
+      return;
+    }
+
+    if (!ownerPublicKey) {
+      res.status(401).json({ error: "Face ID or fingerprint could not be confirmed." });
+      return;
+    }
     const key = await ownerVerifyKey(ownerPublicKey);
     if (!key) {
       res.status(401).json({ error: "Face ID or fingerprint could not be confirmed." });
       return;
     }
+    if (clientDataJSONHex && authenticatorDataHex) {
+      const challenge = consumeChallenge(challengeId);
+      if (!challenge) {
+        res.status(401).json({ error: "Face ID or fingerprint could not be confirmed." });
+        return;
+      }
+      const ownerHex = Buffer.from(ownerPublicKey).toString("hex");
+      const ok = verifyWebAuthnAssertion({
+        publicKeyHex: ownerHex,
+        challengeHex: challenge.toString("hex"),
+        clientDataJSONHex,
+        authenticatorDataHex,
+        signatureHex,
+        expectedOrigin: requestOrigin(req),
+      });
+      if (!ok) {
+        res.status(401).json({ error: "Face ID or fingerprint could not be confirmed." });
+        return;
+      }
+      res.json({ proof: issueProof() });
+      return;
+    }
     const token = await verifyOwnerSignature({
       key,
-      challengeId: String(req.body?.challengeId || ""),
-      signatureHex: String(req.body?.signatureHex || ""),
+      challengeId,
+      signatureHex,
     });
     if (!token) {
       res.status(401).json({ error: "Face ID or fingerprint could not be confirmed." });
