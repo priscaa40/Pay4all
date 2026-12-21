@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import test from "node:test";
+
+async function waitForHealth(port: number) {
+  for (let i = 0; i < 40; i += 1) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/health`);
+      if (res.ok) return;
+    } catch {
+      /* retry */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  throw new Error(`Server on port ${port} did not start`);
+}
+
+function startServer(port: number): ChildProcess {
+  return spawn("npx", ["tsx", "server/index.ts"], {
+    cwd: process.cwd(),
+    env: {
+      ...process.env,
+      PORT: String(port),
+      HOST: "127.0.0.1",
+      VERCEL: "",
+      OWNER_SECRET: "",
+      SPONSOR_SECRET: "",
+      PAYER_SECRET: "",
+      PAY4ALL_OWNER_PASSKEY_HEX: "",
+      PAY4ALL_STORE_PATH: `/tmp/pay4all-api-${port}.json`,
+    },
+    stdio: "ignore",
+    detached: true,
+  });
+}
+
+function stopServer(child: ChildProcess) {
+  if (!child.pid) return;
+  try {
+    process.kill(-child.pid, "SIGTERM");
+  } catch {
+    child.kill("SIGTERM");
+  }
+}
+
+const cookieJars = new Map<string, string>();
+
+function rememberCookie(session: string, res: Response) {
+  const cookies = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [];
+  const match = cookies.find((value) => value.startsWith("pay4all_session="));
+  if (match) cookieJars.set(session, match.split(";")[0]);
+}
+
+async function api(port: number, path: string, session: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers || {});
+  headers.set("x-pay4all-session", session);
+  const cookie = cookieJars.get(session);
+  if (cookie) headers.set("cookie", cookie);
+  if (init.body && !headers.has("content-type")) headers.set("content-type", "application/json");
+  const res = await fetch(`http://127.0.0.1:${port}${path}`, { ...init, headers });
+  rememberCookie(session, res);
+  const data = await res.json().catch(() => ({}));
+  return { res, data };
+}
+
+test("practice workspace APIs cover invoices, vault, refunds, links, recovery, and CSV", async () => {
+  const port = 3471;
+  const session = `apitest${Date.now()}`;
+  const child = startServer(port);
+  try {
+    await waitForHealth(port);
+    const setup = await api(port, "/api/workspace", session, {
+      method: "POST",
+      body: JSON.stringify({
+        businessName: "Northstar",
+        wallets: {
+          main: "GDTV4UQMXZIF6PZ2G7454A2ADRX4T7RE4DTFRCUHOJUYOMZTJRPKVEVB",
+          tax: "GDAPESGGIBQLS3GKFRAHFLHH34LXRA6UBLTPOWKTRF7ZPIMIOAF24MSP",
+          partner: "GCNX37NS3AICC6USQBTOSOKXO54GOQUEMWXGZYQAY7DLDAUIMJU7OQ3A",
+        },
+        shares: { main: 70, tax: 20, partner: 10 },
+      }),
+    });
+    assert.equal(setup.res.status, 200);
+    assert.ok(String(setup.data.recoveryKey || "").startsWith("P4A-"));
+
+    const created = await api(port, "/api/invoices", session, {
+      method: "POST",
+      body: JSON.stringify({ customer: "Ada", localAmount: 20, currency: "USD", memoNote: "Design" }),
+    });
+    assert.equal(created.res.status, 200);
+    assert.ok(created.data.checkoutToken);
+    assert.ok(created.data.checkoutPath);
+
+    const checkout = await fetch(`http://127.0.0.1:${port}/api/checkout/${created.data.checkoutToken}`).then((res) => res.json());
+    assert.equal(checkout.businessName, "Northstar");
+    assert.equal(checkout.splitRules, undefined);
+    assert.equal(checkout.wallets, undefined);
+    assert.equal(checkout.invoice.allocations, undefined);
+    assert.equal(checkout.invoice.splitRules, undefined);
+
+    const paid = await fetch(`http://127.0.0.1:${port}/api/checkout/${created.data.checkoutToken}/pay`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    assert.equal(paid.status, 200);
+
+    const refund = await api(port, `/api/invoices/${created.data.invoice.id}/refund`, session, { method: "POST", body: "{}" });
+    assert.equal(refund.res.status, 200);
+
+    const second = await api(port, "/api/invoices", session, {
+      method: "POST",
+      body: JSON.stringify({ customer: "Bea", localAmount: 15, currency: "USD" }),
+    });
+    const voided = await api(port, `/api/invoices/${second.data.invoice.id}/void`, session, { method: "POST", body: "{}" });
+    assert.equal(voided.res.status, 200);
+
+    const link = await api(port, "/api/links", session, {
+      method: "POST",
+      body: JSON.stringify({ title: "1-Hour Consultation", localAmount: 50, currency: "USD" }),
+    });
+    assert.equal(link.res.status, 200);
+    const linkPay = await fetch(`http://127.0.0.1:${port}/api/checkout/${link.data.checkoutToken}/pay`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ customer: "Cara" }),
+    });
+    const linkBody = await linkPay.json().catch(() => ({}));
+    assert.equal(linkPay.status, 200, linkBody.error || "link pay failed");
+    assert.equal(linkBody.outcome?.allocations, undefined);
+    assert.equal(linkBody.checkout?.invoice?.allocations, undefined);
+
+    const fill = await api(port, "/api/vault/fill", session, { method: "POST", body: "{}" });
+    assert.equal(fill.res.status, 200);
+
+    const freeze = await api(port, "/api/guardian/freeze", session, { method: "POST", body: JSON.stringify({ reason: "LOSTKEY" }) });
+    assert.equal(freeze.res.status, 200);
+    const badRecover = await api(port, "/api/guardian/recover", session, {
+      method: "POST",
+      body: JSON.stringify({ recoveryKey: "NOPE" }),
+    });
+    assert.equal(badRecover.res.status, 400);
+    const recover = await api(port, "/api/guardian/recover", session, {
+      method: "POST",
+      body: JSON.stringify({ recoveryKey: setup.data.recoveryKey }),
+    });
+    assert.equal(recover.res.status, 200);
+
+    const csv = await fetch(`http://127.0.0.1:${port}/api/export.csv`, {
+      headers: { cookie: cookieJars.get(session) || "" },
+    });
+    assert.equal(csv.status, 200);
+    const text = await csv.text();
+    assert.match(text, /invoice/);
+
+    const state = await api(port, "/api/state", session);
+    assert.ok(Array.isArray(state.data.activity));
+    assert.ok(state.data.activity.length > 0);
+    assert.equal(state.data.balances.customer !== undefined, true);
+  } finally {
+    stopServer(child);
+  }
+});

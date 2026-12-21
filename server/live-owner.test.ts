@@ -60,10 +60,13 @@ test("sandbox writes stay available when signing secrets are unset", async () =>
   );
   try {
     await waitForHealth(port);
+    const boot = await fetch(`http://127.0.0.1:${port}/api/session`);
+    const cookie = (boot.headers.getSetCookie?.() || []).find((value) => value.startsWith("pay4all_session="))?.split(";")[0] || "";
     const res = await fetch(`http://127.0.0.1:${port}/api/invoices`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
+        cookie,
         "x-pay4all-session": "sandboxtestsession",
       },
       body: JSON.stringify({ customer: "Ada", amountXlm: 12, memoNote: "Test" }),
@@ -95,10 +98,14 @@ test("live write routes return 403 for non-owner callers", async () => {
 
     const routes = [
       "/api/splits",
+      "/api/workspace",
       "/api/guardian/freeze",
       "/api/guardian/recover",
       "/api/oracles/simulate-bad",
       "/api/invoices/1001/pay",
+      "/api/invoices/1001/void",
+      "/api/vault/transfer",
+      "/api/safety/limit",
       "/api/passkey/verify",
     ];
     for (const route of routes) {

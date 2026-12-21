@@ -16,10 +16,29 @@ export async function api(path: string, options: RequestInit = {}) {
   if (options.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(path, { ...options, headers });
+  const response = await fetch(path, { ...options, headers, credentials: "include" });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || "Something went wrong. Please try again.");
   return data;
+}
+
+export async function downloadCsv() {
+  const headers = new Headers();
+  headers.set("x-pay4all-session", getApiSessionId());
+  const proof = loadProof();
+  if (proof) headers.set("x-pay4all-proof", proof);
+  const response = await fetch("/api/export.csv", { headers, credentials: "include" });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || "Could not export the report.");
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "pay4all-tax-payment-report.csv";
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
 export function toHex(buf: ArrayBuffer | Uint8Array): string {
@@ -49,7 +68,7 @@ function passkeyFailure(err: unknown): PasskeyError {
     return new PasskeyError("This browser or device cannot use Face ID or fingerprint.", "unavailable");
   }
   if (name === "SecurityError") {
-    return new PasskeyError("Face ID needs a secure address such as localhost or https. Try again from that address.", "failed");
+    return new PasskeyError("Face ID needs a secure browser address. Open Pay4All from a trusted https page and try again.", "failed");
   }
   return new PasskeyError("Face ID or fingerprint could not be confirmed. Try again.", "failed");
 }
