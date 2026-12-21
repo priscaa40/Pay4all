@@ -59,6 +59,18 @@ export function webAuthnAvailable(): boolean {
   return Boolean(window.PublicKeyCredential && navigator.credentials);
 }
 
+export async function platformPasskeyAvailable(): Promise<boolean> {
+  if (!window.PublicKeyCredential || !navigator.credentials) return false;
+  if (typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable !== "function") {
+    return false;
+  }
+  try {
+    return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+  } catch {
+    return false;
+  }
+}
+
 function passkeyFailure(err: unknown): PasskeyError {
   const name = err && typeof err === "object" && "name" in err ? String((err as { name: string }).name) : "";
   if (name === "NotAllowedError" || name === "AbortError") {
