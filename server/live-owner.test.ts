@@ -95,10 +95,14 @@ test("live write routes return 403 for non-owner callers", async () => {
 
     const routes = [
       "/api/splits",
+      "/api/workspace",
       "/api/guardian/freeze",
       "/api/guardian/recover",
       "/api/oracles/simulate-bad",
       "/api/invoices/1001/pay",
+      "/api/invoices/1001/void",
+      "/api/vault/transfer",
+      "/api/safety/limit",
       "/api/passkey/verify",
     ];
     for (const route of routes) {
