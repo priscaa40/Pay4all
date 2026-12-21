@@ -12,6 +12,8 @@ export interface Invoice {
   paid: boolean;
   muxedAddress: string;
   settled_median_price: string;
+  checkoutToken?: string;
+  paidAt?: string;
   sandbox?: boolean;
 }
 
@@ -21,6 +23,7 @@ export interface RecurringPayout {
   recipient: string;
   amount: string;
   interval_secs: string;
+  cadence?: "daily" | "weekly" | "monthly";
   next_due_at: string;
   executions: number;
   active: boolean;
@@ -74,9 +77,18 @@ export interface AppState {
   verifiedTransactions: Record<string, ReceiptTx>;
   liveOnline: boolean;
   liveError?: string;
+  practiceWallets?: Record<string, string>;
+  businessName?: string;
+  setupComplete?: boolean;
 }
 
-export type ViewId = "home" | "invoices" | "protection" | "payouts" | "security" | "activity";
+export type ViewId = "home" | "invoices" | "protection" | "payouts" | "security" | "activity" | "settings";
+
+export interface WorkspaceWallets {
+  main: string;
+  tax: string;
+  partner: string;
+}
 
 export interface WorkspaceSession {
   id: string;
@@ -84,7 +96,10 @@ export interface WorkspaceSession {
   businessName: string;
   passkeyEnabled: boolean;
   credentialIdHex?: string;
-  sample: boolean;
+  practiceMode: boolean;
+  setupComplete: boolean;
+  wallets: WorkspaceWallets;
+  shares: { main: number; tax: number; partner: number };
   createdAt: string;
 }
 
@@ -94,5 +109,25 @@ export interface ActivityItem {
   detail: string;
   at: string;
   url?: string;
+  hash?: string;
   tone?: "ok" | "warn" | "info";
+}
+
+export interface CheckoutView {
+  businessName: string;
+  invoice: Invoice;
+  paid: boolean;
+  amount: string;
+  splitRules: SplitRule[];
+  wallets: WorkspaceWallets | null;
+  receipt: {
+    invoiceId: string;
+    customer: string;
+    amount: string;
+    paidAt?: string;
+    allocations: { main: string; tax: string; partner: string };
+    rules: SplitRule[];
+  } | null;
+  frozen: boolean;
+  protectionPaused: boolean;
 }
