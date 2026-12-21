@@ -978,9 +978,9 @@ function MerchantApp() {
                 </div>
                 <div className="wallet-grid">
                   <WalletCard title="Business" value={state.balances.main} delta={state.lastBalanceDelta?.main} />
-                  <WalletCard title="Tax" value={state.balances.tax} delta={state.lastBalanceDelta?.tax} />
+                  <WalletCard title="Tax" value={state.balances.tax} delta={state.lastBalanceDelta?.tax} tone="sky" />
                   <WalletCard title="Partner" value={state.balances.partner} delta={state.lastBalanceDelta?.partner} />
-                  <WalletCard title="Payout Vault" value={state.balances.vault || state.balances.routerReserve} delta={state.lastBalanceDelta?.vault} />
+                  <WalletCard title="Payout Vault" value={state.balances.vault || state.balances.routerReserve} delta={state.lastBalanceDelta?.vault} tone="sky" />
                 </div>
                 <section className="inset flow-card">
                   <h2>Money in vs money out</h2>
@@ -1466,9 +1466,9 @@ function MerchantApp() {
                 </div>
                 <div className="wallet-grid">
                   <WalletCard title="Business" value={state.balances.main} delta={state.lastBalanceDelta?.main} />
-                  <WalletCard title="Tax" value={state.balances.tax} delta={state.lastBalanceDelta?.tax} />
+                  <WalletCard title="Tax" value={state.balances.tax} delta={state.lastBalanceDelta?.tax} tone="sky" />
                   <WalletCard title="Partner" value={state.balances.partner} delta={state.lastBalanceDelta?.partner} />
-                  <WalletCard title="Payout Vault" value={state.balances.vault || state.balances.routerReserve} delta={state.lastBalanceDelta?.vault} />
+                  <WalletCard title="Payout Vault" value={state.balances.vault || state.balances.routerReserve} delta={state.lastBalanceDelta?.vault} tone="sky" />
                 </div>
                 <form className="settings-form" onSubmit={saveSetup}>
                   <label>Business name<input value={setupName} maxLength={80} onChange={(e) => setSetupName(e.target.value)} required disabled={frozen} /></label>
@@ -1585,11 +1585,14 @@ function MerchantApp() {
   );
 }
 
-function WalletCard({ title, value, delta }: { title: string; value?: string; delta?: string }) {
+function WalletCard({ title, value, delta, tone = "mint" }: { title: string; value?: string; delta?: string; tone?: "mint" | "sky" }) {
   const badge = deltaLabel(delta);
   return (
     <article className="inset wallet-card">
-      <span>{title}</span>
+      <span>
+        <i className={`status-dot ${tone === "sky" ? "sky" : ""}`} />
+        {title}
+      </span>
       <strong>{fmtXlm(value)}</strong>
       {badge && <em className={Number(delta) >= 0 ? "delta up" : "delta down"}>{badge}</em>}
     </article>

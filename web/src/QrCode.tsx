@@ -6,7 +6,7 @@ export function QrCode({ value, label }: { value: string; label?: string }) {
 
   useEffect(() => {
     let cancelled = false;
-    QRCode.toString(value, { type: "svg", margin: 1, width: 196, color: { dark: "#142030", light: "#0000" } })
+    QRCode.toString(value, { type: "svg", margin: 1, width: 196, color: { dark: "#11151b", light: "#ffffff" } })
       .then((next) => {
         if (!cancelled) setSvg(next);
       })
