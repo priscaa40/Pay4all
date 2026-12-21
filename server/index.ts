@@ -55,6 +55,7 @@ import {
   verifyOwnerSignature,
 } from "./signer-auth.js";
 import { verifyWebAuthnAssertion } from "./webauthn.js";
+import { requestIsConfiguredOwner } from "./owner-auth.js";
 
 function resolveRoot(): string {
   const starts = [process.cwd(), import.meta.dirname, resolve(import.meta.dirname, "..")];
@@ -102,6 +103,31 @@ app.use((req, _res, next) => {
   next();
 });
 app.use(express.json({ limit: "32kb" }));
+
+function isLiveWritePath(path: string): boolean {
+  return (
+    path === "/api/splits" ||
+    path === "/api/invoices" ||
+    path === "/api/oracles/simulate-bad" ||
+    path === "/api/oracles/restore" ||
+    path === "/api/recurring" ||
+    path === "/api/guardian/freeze" ||
+    path === "/api/guardian/recover" ||
+    path === "/api/passkey/register" ||
+    path === "/api/passkey/verify" ||
+    /^\/api\/invoices\/[^/]+\/pay$/.test(path) ||
+    /^\/api\/recurring\/[^/]+\/execute$/.test(path)
+  );
+}
+
+app.use(async (req, res, next) => {
+  if (!writeEnabled || req.method !== "POST" || !isLiveWritePath(req.path)) {
+    next();
+    return;
+  }
+  if (!(await requireLiveOwner(req, res))) return;
+  next();
+});
 
 app.set("json replacer", (_key: string, value: unknown) =>
   typeof value === "bigint" ? value.toString() : value
@@ -232,7 +258,17 @@ function contractorWallet(): string {
   return configuredWallets().CONTRACTOR;
 }
 
-function liveProof(req: express.Request, res: express.Response): boolean {
+async function requireLiveOwner(req: express.Request, res: express.Response): Promise<boolean> {
+  if (!writeEnabled) return true;
+  if (!(await requestIsConfiguredOwner(req))) {
+    res.status(403).json({ error: "Only the configured app owner can authorize live Testnet writes." });
+    return false;
+  }
+  return true;
+}
+
+async function liveProof(req: express.Request, res: express.Response): Promise<boolean> {
+  if (!(await requireLiveOwner(req, res))) return false;
   if (!hasLiveProof(String(req.headers["x-pay4all-proof"] || ""))) {
     res.status(401).json({ error: "Confirm Face ID or fingerprint before this action." });
     return false;
@@ -604,7 +640,7 @@ app.post("/api/passkey/register", async (req, res) => {
       res.json(sandboxResponse({ passkey, message: "Face ID / fingerprint sign-in is on for this workspace." }));
       return;
     }
-    if (!liveProof(req, res)) return;
+    if (!(await liveProof(req, res))) return;
     const credBytes = Buffer.from(credentialIdHex, "hex");
     const pubBytes = Buffer.from(publicKeyHex, "hex");
     if (pubBytes.length !== 65) {
@@ -638,7 +674,7 @@ app.post("/api/splits", async (req, res) => {
       res.json(sandboxResponse({ rules: saved, message: "Payment shares saved." }));
       return;
     }
-    if (!liveProof(req, res)) return;
+    if (!(await liveProof(req, res))) return;
     const manualVec = xdr.ScVal.scvVec(
       rules.map((rule) =>
         xdr.ScVal.scvMap([
@@ -689,7 +725,7 @@ app.post("/api/invoices", async (req, res) => {
       );
       return;
     }
-    if (!liveProof(req, res)) return;
+    if (!(await liveProof(req, res))) return;
     const stroops = BigInt(Math.round(amountXlm * 10_000_000));
     const tx = await invokeContract({
       contractId: ROUTER_ID,
@@ -737,7 +773,7 @@ app.post("/api/invoices/:id/pay", async (req, res) => {
       );
       return;
     }
-    if (!liveProof(req, res)) return;
+    if (!(await liveProof(req, res))) return;
     const muxed = buildMuxedContractAddress(ROUTER_ID, BigInt(invoiceId));
     const tx = await invokeContract({
       contractId: ROUTER_ID,
@@ -774,7 +810,7 @@ app.post("/api/oracles/simulate-bad", async (req, res) => {
       );
       return;
     }
-    if (!liveProof(req, res)) return;
+    if (!(await liveProof(req, res))) return;
     const spikedPrice = (ONE_USD_14 * 125n) / 100n;
     const tx = await invokeContract({
       contractId: FEED_3_ID,
@@ -806,7 +842,7 @@ app.post("/api/oracles/restore", async (req, res) => {
       res.json(sandboxResponse({ message: "All three price sources agree again. Payments can continue." }));
       return;
     }
-    if (!liveProof(req, res)) return;
+    if (!(await liveProof(req, res))) return;
     const restoreTx = await invokeContract({
       contractId: FEED_3_ID,
       method: "set_price",
@@ -859,7 +895,7 @@ app.post("/api/recurring", async (req, res) => {
       res.json(sandboxResponse({ schedule, message: "Payout schedule saved." }));
       return;
     }
-    if (!liveProof(req, res)) return;
+    if (!(await liveProof(req, res))) return;
     const recipient = requestedRecipient || contractorWallet();
     if (!recipient || !isStellarAddress(recipient)) {
       res.status(400).json({ error: "Enter a valid recipient wallet address." });
@@ -903,7 +939,7 @@ app.post("/api/recurring/:id/execute", async (req, res) => {
       res.json(sandboxResponse({ schedule, message: `Payout #${scheduleId} sent.` }));
       return;
     }
-    if (!liveProof(req, res)) return;
+    if (!(await liveProof(req, res))) return;
     const tx = await invokeContract({
       contractId: ROUTER_ID,
       method: "execute_recurring",
@@ -940,7 +976,7 @@ app.post("/api/guardian/freeze", async (req, res) => {
       );
       return;
     }
-    if (!liveProof(req, res)) return;
+    if (!(await liveProof(req, res))) return;
     if (!pqSecHex) {
       res.status(400).json({ error: "Emergency freeze is not available on this workspace right now." });
       return;
@@ -987,7 +1023,7 @@ app.post("/api/guardian/recover", async (req, res) => {
       res.json(sandboxResponse({ ...result, message: "Account recovered. Payouts are open again." }));
       return;
     }
-    if (!liveProof(req, res)) return;
+    if (!(await liveProof(req, res))) return;
     if (!pqSecHex) {
       res.status(400).json({ error: "Account recovery is not available on this workspace right now." });
       return;
@@ -1060,6 +1096,7 @@ app.post("/api/passkey/verify", async (req, res) => {
       return;
     }
 
+    if (!(await requireLiveOwner(req, res))) return;
     if (!ownerPublicKey) {
       res.status(401).json({ error: "Face ID or fingerprint could not be confirmed." });
       return;
