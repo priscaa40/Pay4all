@@ -9,7 +9,7 @@ node_modules/
 web/node_modules/
 web/dist/
 server-dist/
-public/
+/public/
 
 # Logs & OS
 *.log
