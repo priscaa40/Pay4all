@@ -1,6 +1,16 @@
+import { CurrencyPicker, Equivalent } from "./Currency";
 import { useState, type CSSProperties } from "react";
 import { IconInvoice, IconRepeat, IconWallet } from "./icons";
-import { explorer, fmt, short, xlmDigits, type Entry, type State, type Schedule } from "./payments";
+import {
+  sourceFor,
+  explorer,
+  fmt,
+  short,
+  xlmDigits,
+  type Entry,
+  type State,
+  type Schedule,
+} from "./payments";
 import { Distribution } from "./Splits";
 
 type Props = {
@@ -41,52 +51,96 @@ function Balance({ data, hasReserve, go, refresh }: Pick<Props, "data" | "hasRes
       </button>
       <div
         className={"balance-ring" + (total ? "" : " empty")}
-        style={{ "--share": share + "%" } as CSSProperties}
+        style={
+          {
+            "--share": share + "%",
+            "--reserve-end": (total ? (Number(business + reserve) / Number(total)) * 100 : 0) + "%",
+          } as CSSProperties
+        }
       >
         <div>
-          <span>Total balance</span>
+          <span>{data.external !== undefined ? "Payllar balance" : "Total balance"}</span>
           <strong style={{ fontSize: "min(2em, " + 125 / Math.max(7, totalText.length) + "cqi)" }}>
             {totalText}
           </strong>
           <span>XLM</span>
+          <Equivalent amount={total} primary />
         </div>
       </div>
       <div className="balance-legend">
-        <button onClick={() => go("wallet")}>
-          <span>Business wallet</span>
+        <button onClick={() => go("transfers")}>
+          <span>Available</span>
           <strong>
             {display(business)} <em>XLM</em>
           </strong>
+          <Equivalent amount={business} />
         </button>
         {hasReserve && (
-          <button onClick={() => go("reserve")}>
-            <span>Reserve</span>
+          <button onClick={() => go("reserves")}>
+            <span>Reserves</span>
             <strong>
               {display(reserve)} <em>XLM</em>
             </strong>
+            <Equivalent amount={reserve} />
           </button>
         )}
-        <button aria-pressed={exact} onClick={() => setExact(!exact)}>
-          {exact ? "Show rounded amounts" : "Show exact amounts"}
-        </button>
+        <div className="amount-controls">
+          <CurrencyPicker />
+          <button aria-pressed={exact} onClick={() => setExact(!exact)}>
+            {exact ? "Show rounded amounts" : "Show exact amounts"}
+          </button>
+        </div>
       </div>
     </section>
   );
 }
 
 function direction(x: Entry) {
-  if (x.kind === "Payment" || x.kind === "Fund") return "Received";
+  if (["Payment", "Fund", "TopUp", "Deposit"].includes(x.kind)) return "Received";
   if (["Run", "Send", "Transfer"].includes(x.kind)) return "Sent";
   return "";
 }
-function RecentActivity({ data, labels, go }: Pick<Props, "data" | "labels" | "go">) {
+export function RecentActivity({
+  data,
+  labels,
+  go,
+  full = false,
+}: Pick<Props, "data" | "labels" | "go"> & { full?: boolean }) {
   const [filter, setFilter] = useState("All");
-  const [expanded, expand] = useState(false);
-  const items = data.history.filter((row) => filter === "All" || direction(row) === filter);
+  const [query, search] = useState("");
+  const term = query.trim().toLowerCase();
+  const items = data.history.filter((row) => {
+    if (!term) return filter === "All" || direction(row) === filter;
+    const invoice = data.invoices.find((i) => i.id === row.invoice);
+    const reserve = data.reserves.find((r) => r.id === row.reserveId);
+    return (
+      (filter === "All" || direction(row) === filter) &&
+      [
+        row.hash,
+        row.target,
+        row.scheduleLabel,
+        invoice?.customer,
+        invoice?.id,
+        labels[row.kind],
+        reserve?.name,
+      ].some((v) => v?.toLowerCase().includes(term))
+    );
+  });
   return (
     <section className="recent">
       <div className="panel-heading">
-        <h2>Recent activity</h2>
+        {full ? (
+          <input
+            type="search"
+            className="history-search"
+            aria-label="Search activity"
+            placeholder="Search by name, address or hash"
+            value={query}
+            onChange={(e) => search(e.target.value)}
+          />
+        ) : (
+          <h2>Recent activity</h2>
+        )}
         <div className="activity-filters" role="group" aria-label="Activity type">
           {["All", "Received", "Sent"].map((f) => (
             <button
@@ -94,7 +148,6 @@ function RecentActivity({ data, labels, go }: Pick<Props, "data" | "labels" | "g
               aria-pressed={filter === f}
               onClick={() => {
                 setFilter(f);
-                expand(false);
               }}
             >
               {f}
@@ -102,17 +155,27 @@ function RecentActivity({ data, labels, go }: Pick<Props, "data" | "labels" | "g
           ))}
         </div>
       </div>
+      {items.length > 0 && (
+        <div className="recent-heading" aria-hidden="true">
+          <span>Activity</span>
+          <span>Date</span>
+          <span>Amount</span>
+          <span>Transaction hash</span>
+        </div>
+      )}
       <div aria-live="polite">
         {!items.length && (
           <p>
-            {filter === "Sent"
-              ? "No payments sent yet."
-              : filter === "Received"
-                ? "No payments received yet."
-                : "No activity yet."}
+            {query
+              ? "No matching transactions."
+              : filter === "Sent"
+                ? "No payments sent yet."
+                : filter === "Received"
+                  ? "No payments received yet."
+                  : "No activity yet."}
           </p>
         )}
-        {(expanded ? items : items.slice(0, 5)).map((row) => {
+        {(full ? items : items.slice(0, 5)).map((row) => {
           const invoice = data.invoices.find((i) => i.id === row.invoice);
           const incoming = direction(row) === "Received";
           const outgoing = direction(row) === "Sent";
@@ -133,23 +196,25 @@ function RecentActivity({ data, labels, go }: Pick<Props, "data" | "labels" | "g
           const detail = invoice
             ? invoice.customer +
               (invoice.quote && !issued ? " · " + invoice.quote.local + " " + invoice.quote.currency : "")
-            : row.kind === "Run" || row.kind === "Send"
-              ? "From Reserve"
-              : row.scheduleLabel || (row.target ? short(row.target) : "");
+            : row.kind === "Run"
+              ? "From " + sourceFor(data, row.reserveId).name
+              : row.kind === "Skipped"
+                ? row.scheduleLabel + " · Check the balance or transfer limit"
+                : row.kind === "Send"
+                  ? "From " + sourceFor(data, row.reserveId).name
+                  : row.scheduleLabel ||
+                    (row.reserveId
+                      ? sourceFor(data, row.reserveId).name
+                      : row.target
+                        ? short(row.target)
+                        : "");
           const value = issued
             ? invoice.quote
               ? invoice.quote.local + " " + invoice.quote.currency
               : fmt(invoice.amount)
             : row.amount && fmt(row.amount);
           return (
-            <a
-              className="recent-entry"
-              key={row.hash}
-              href={explorer(row.hash)}
-              target="_blank"
-              rel="noreferrer"
-              aria-label={[title, detail, value, "View on Stellar"].filter(Boolean).join(", ")}
-            >
+            <div className="recent-entry" key={row.hash}>
               <span className={"entry-icon" + (incoming ? " credit" : "")} aria-hidden="true">
                 {incoming ? (
                   "↙"
@@ -172,21 +237,29 @@ function RecentActivity({ data, labels, go }: Pick<Props, "data" | "labels" | "g
               </time>
               <span className={"entry-amount" + (incoming ? " credit" : "")}>
                 {incoming ? "+" : outgoing ? "−" : ""}
-                {value || "View ↗"}
+                {value || "—"}
+                {row.amount && !invoice?.quote && row.kind !== "Skipped" && (
+                  <Equivalent amount={row.amount} />
+                )}
                 {issued && <small>{link ? "Link amount" : "Invoice amount"}</small>}
               </span>
-            </a>
+              <a
+                className="tx-link"
+                href={explorer(row.hash)}
+                target="_blank"
+                rel="noreferrer"
+                title={row.hash}
+                aria-label={"View transaction " + short(row.hash) + " on Stellar"}
+              >
+                {short(row.hash)} ↗
+              </a>
+            </div>
           );
         })}
       </div>
-      {items.length > 5 && (
-        <button className="plain" onClick={() => expand(!expanded)}>
-          {expanded ? "Show less" : "View all"}
-        </button>
-      )}
-      {filter === "All" && !items.length && (
-        <button className="plain" onClick={() => go("wallet")}>
-          Open wallet
+      {!full && items.length > 5 && (
+        <button className="plain" onClick={() => go("activity")}>
+          View all activity →
         </button>
       )}
     </section>
@@ -196,7 +269,8 @@ function RecentActivity({ data, labels, go }: Pick<Props, "data" | "labels" | "g
 export function Overview(props: Props) {
   const { next, data, go, schedule, edit } = props;
   const due = next && new Date(next.due * 1000);
-  const gap = next ? BigInt(next.amount) - BigInt(data.reserve) : 0n;
+  const source = sourceFor(data, next?.reserveId);
+  const gap = next ? BigInt(next.amount) - BigInt(source.balance) : 0n;
   return (
     <div className="overview">
       <div className="overview-top">
@@ -205,24 +279,27 @@ export function Overview(props: Props) {
           <h2>{next ? "Next payment" : "Scheduled payments"}</h2>
           {next && due ? (
             <>
-              <button className="upcoming" onClick={() => go("reserve")}>
+              <button className="upcoming" onClick={() => go("transfers")}>
                 <span className="calendar-day">
                   <b>{due.getDate()}</b>
                   {due.toLocaleDateString("en", { month: "short" })}
                 </span>
                 <span>
                   <b>{next.label}</b>
-                  <small>{next.cadence[0].toUpperCase() + next.cadence.slice(1)} · From Reserve</small>
+                  <small>{next.cadence[0].toUpperCase() + next.cadence.slice(1)} · Automatic</small>
                 </span>
-                <b>{fmt(next.amount)}</b>
+                <span>
+                  <b>{fmt(next.amount)}</b>
+                  <Equivalent amount={next.amount} />
+                </span>
                 <span aria-hidden="true">›</span>
               </button>
               <small>
                 {gap > 0n
-                  ? "Add " + fmt(gap) + " to Reserve to cover this payment."
+                  ? "Add " + fmt(gap) + " to " + source.name + " to cover this payment."
                   : due.getTime() <= Date.now()
-                    ? "This payment is ready for your approval."
-                    : "You’ll need to approve this payment when it’s due."}
+                    ? "This payment is due. Check activity for confirmation."
+                    : "Automatic payment from " + source.name + "."}
               </small>
             </>
           ) : (
@@ -230,12 +307,17 @@ export function Overview(props: Props) {
               <p>
                 {data.schedules.some((s) => s.paused && !s.closed)
                   ? "All scheduled payments are paused."
-                  : "Set up recurring payments and approve each one when it’s due."}
+                  : "Approve once and Payllar will send each payment when it’s due."}
               </p>
               <button className="plain" onClick={schedule}>
                 Schedule payment
               </button>
             </>
+          )}
+          {!data.reserves.length && (
+            <button className="plain" onClick={() => go("reserves")}>
+              Start a reserve →
+            </button>
           )}
           <details className="overview-split">
             <summary>

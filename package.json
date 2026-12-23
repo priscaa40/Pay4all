@@ -1,11 +1,11 @@
 {
-  "name": "pay4all",
+  "name": "payllar",
   "version": "0.1.0",
   "private": true,
-  "description": "Pay4All \u2014 invoices, automatic payment splits, price safety checks, recurring payouts, and emergency freeze on Stellar Testnet",
+  "description": "Payllar — invoices, automatic payment splits, price safety checks, recurring payouts, and emergency freeze on Stellar Testnet",
   "repository": {
     "type": "git",
-    "url": "https://github.com/priscaa40/Pay4all.git"
+    "url": "https://github.com/priscaa40/Payllar.git"
   },
   "type": "module",
   "engines": {
@@ -14,7 +14,7 @@
   "scripts": {
     "contracts:test": "cargo test",
     "contracts:build": "stellar contract build",
-    "contracts:business": "stellar contract build --package pay4all-business",
+    "contracts:business": "stellar contract build --package payllar-business",
     "prepare:business": "tsx scripts/prepare-business.ts",
     "check:business": "tsx scripts/check-business.ts",
     "verify:testnet": "tsx scripts/verify-testnet.ts",
@@ -34,6 +34,7 @@
     "@stellar/stellar-sdk": "^17.5.0",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "google-auth-library": "^11.4.1",
     "typescript": "^5.7.3"
   },
   "devDependencies": {
@@ -42,5 +43,10 @@
     "concurrently": "^9.1.2",
     "tsx": "^4.19.3",
     "typescript": "^5.7.3"
+  },
+  "overrides": {
+    "@stellar/stellar-sdk": {
+      "axios": "1.21.0"
+    }
   }
 }

@@ -9,7 +9,7 @@ import type { WorkspaceSession } from "./types";
 function merchantHeaders(input?: HeadersInit) {
   const headers = new Headers(input);
   const credential = loadWorkspace()?.credentialIdHex;
-  if (credential) headers.set("x-pay4all-credential", credential);
+  if (credential) headers.set("x-payllar-credential", credential);
   return headers;
 }
 
@@ -49,7 +49,7 @@ export async function downloadCsv() {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "pay4all-transactions.csv";
+  link.download = "payllar-transactions.csv";
   link.click();
   URL.revokeObjectURL(url);
 }
@@ -64,7 +64,7 @@ type SignInOptions = { options?: PublicKeyCredentialRequestOptionsJSON; phone?: 
 
 export async function useDevicePasskey(input: PasskeyAction, prepared?: SignInOptions) {
   if (!window.isSecureContext || !window.PublicKeyCredential || !navigator.credentials) {
-    throw new Error("Open Pay4All over HTTPS in a browser that supports passkeys.");
+    throw new Error("Open Payllar over HTTPS in a browser that supports passkeys.");
   }
   // On sign-in, let the click open the browser's passkey picker immediately.
   const optionsJSON =
@@ -96,7 +96,7 @@ export async function useDevicePasskey(input: PasskeyAction, prepared?: SignInOp
     }
     if (name === "InvalidStateError")
       throw new Error("This passkey is already saved. Try signing in instead.");
-    if (name === "SecurityError") throw new Error("Open Pay4All directly in your browser to use a passkey.");
+    if (name === "SecurityError") throw new Error("Open Payllar directly in your browser to use a passkey.");
     throw new Error("Couldn’t use that passkey. Try again or choose another device in the passkey prompt.");
   }
   const result = await api("/api/passkey/finish", { method: "POST", body: JSON.stringify({ response }) });

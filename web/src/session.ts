@@ -1,6 +1,6 @@
 import type { WorkspaceSession } from "./types";
 
-const WORKSPACE_KEY = "pay4all-active-business";
+const WORKSPACE_KEY = "payllar-active-business";
 export function loadWorkspace(): WorkspaceSession | null {
   const value = sessionStorage.getItem(WORKSPACE_KEY);
   return value ? JSON.parse(value) : null;

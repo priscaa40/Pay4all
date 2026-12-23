@@ -83,13 +83,13 @@
               "function_name": "create_invoice",
               "args": [
                 {
-                  "string": "Acme Corp"
+                  "string": "Beta Ltd"
                 },
                 {
-                  "i128": "10000000000"
+                  "i128": "5000000000"
                 },
                 {
-                  "string": "Q4 Retainer"
+                  "string": "Design Sprint"
                 }
               ]
             }
@@ -98,6 +98,85 @@
         }
       ]
     ],
+    [
+      [
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N",
+              "function_name": "set_price",
+              "args": [
+                {
+                  "i128": "125000000000000"
+                }
+              ]
+            }
+          },
+          "sub_invocations": []
+        }
+      ]
+    ],
+    [
+      [
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYRE5",
+              "function_name": "pay_invoice",
+              "args": [
+                {
+                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM"
+                },
+                {
+                  "address": "WAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYAAAAAAAAAAD5GACM"
+                }
+              ]
+            }
+          },
+          "sub_invocations": []
+        }
+      ]
+    ],
+    [],
+    [],
+    [],
+    [
+      [
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAXI7N",
+              "function_name": "set_price",
+              "args": [
+                {
+                  "i128": "100000000000000"
+                }
+              ]
+            }
+          },
+          "sub_invocations": []
+        }
+      ]
+    ],
+    [
+      [
+        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+        {
+          "function": {
+            "contract_fn": {
+              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYRE5",
+              "function_name": "reset_circuit_breaker",
+              "args": []
+            }
+          },
+          "sub_invocations": []
+        }
+      ]
+    ],
+    [],
     [
       [
         "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM",
@@ -130,7 +209,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
                     },
                     {
-                      "i128": "7000000000"
+                      "i128": "3500000000"
                     }
                   ]
                 }
@@ -150,7 +229,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHK3M"
                     },
                     {
-                      "i128": "2000000000"
+                      "i128": "1000000000"
                     }
                   ]
                 }
@@ -170,7 +249,7 @@
                       "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4"
                     },
                     {
-                      "i128": "1000000000"
+                      "i128": "500000000"
                     }
                   ]
                 }
@@ -181,10 +260,6 @@
         }
       ]
     ],
-    [],
-    [],
-    [],
-    [],
     []
   ],
   "ledger": {
@@ -247,7 +322,67 @@
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
               "key": {
                 "ledger_key_nonce": {
+                  "nonce": "2032731177588607455"
+                }
+              },
+              "durability": "temporary",
+              "val": "void"
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 6311999
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+              "key": {
+                "ledger_key_nonce": {
                   "nonce": "4837995959683129791"
+                }
+              },
+              "durability": "temporary",
+              "val": "void"
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 6311999
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+              "key": {
+                "ledger_key_nonce": {
+                  "nonce": "5806905060045992000"
+                }
+              },
+              "durability": "temporary",
+              "val": "void"
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 6311999
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+              "key": {
+                "ledger_key_nonce": {
+                  "nonce": "6277191135259896685"
                 }
               },
               "durability": "temporary",
@@ -267,7 +402,27 @@
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM",
               "key": {
                 "ledger_key_nonce": {
-                  "nonce": "2032731177588607455"
+                  "nonce": "1194852393571756375"
+                }
+              },
+              "durability": "temporary",
+              "val": "void"
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 6311999
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAK3IM",
+              "key": {
+                "ledger_key_nonce": {
+                  "nonce": "4270020994084947596"
                 }
               },
               "durability": "temporary",
@@ -610,7 +765,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "10000000000"
+                      "i128": "5000000000"
                     }
                   },
                   {
@@ -626,7 +781,7 @@
                       "symbol": "customer"
                     },
                     "val": {
-                      "string": "Acme Corp"
+                      "string": "Beta Ltd"
                     }
                   },
                   {
@@ -642,7 +797,7 @@
                       "symbol": "memo_note"
                     },
                     "val": {
-                      "string": "Q4 Retainer"
+                      "string": "Design Sprint"
                     }
                   },
                   {
@@ -840,7 +995,7 @@
                         ]
                       },
                       "val": {
-                        "bytes": "7883bed643f1d3f3f77f48efe5a42e4ffdb509d1e15cf8a3dd0c9747a9ee881cf530f732143f83e33e39a40550a4e739913b88b45a6e13a01335e555a2311f0dc7d7890dbfe23162b7e7bb42bc0f5e50eb2c3d4617cd467b5ccbef1f579b12d86b5b97686629afcebc2e41468ef4f0b34f37539e17346951232c5af50ab94ed60042815dbf135455f0d377e01a261d3873e011c713203ecf95c1831e5417c3cdf4fe52e6a7eb4ac67876d04902de1e10c4efc06673883551f2ef4278730b0fb37596857e95995e8347778e30432a6691d7ee3b05484f5b57734b857a4b894b46a3f7c61aecb4b50fd26897c62f5495a87cc63444376e590b708e97eec606a8184cada2cf167886b205d290402229111376f2f88b267822ea5f2f7eb2397eef2fcddb9f298824ff55d8518030332098492ef6e15ba9ff5dc9222ff117024de5243cc496d3e56cef088a678f870d74fe3293d4dfe67f9f007178bfc66b4793fc737543916a6fe3d5dec4fe81974a885f9ff1e3834b8b78592ddb38fd1ec62236dd19b41343b8e7873ab79b15bc5d8d16ca9474d449be54534ea30d82152c4c1b17c173e05a19c73ba7452272da6e537611a17dee377ca3707ed5d0dda67846a08a722d61b4050188f5c6e56970549979bfca45966f724fdbe592a07d86b880f4093ab4f0b2a4e75c7713acb7ea62f177b9e86b254d88807ac2f8cc11a05bf04a89eb79a6c66ecce79c7e42191854f910521d42ffdaa3a3f13ce98cfd6a25e47fa360b787cbef673088d5cc96ff1843b414a9c809e5b78a12cb472bb4ef9ca847ccfabd2fef7e322320c234e6d0f32b9d4caccf4a3992dffa58de5cd30f0204d99ebec3163ce2ac75d36ef7df751d9c897a8d97004266f80254d5f20f4a6382f9d3c6929f99ddfac670d6d486a23e073d014d733229a616f0916bdfb7d93c6197d0729089ad7c96b20e065139c648ba1747beb3a29c8e245e96d546dc0880db6e2c382afaf84287641181cb7d1ab6733e193edc60430fb9d0edf667be6b02c0d4619f834e882cbd5061b100eca3160fc94ab732733a983fa378e9ef082cf48f43d899e8d7cad37b8d46160984fe5ed5dca0486c0e267fa76aa6614a3e3cb2e734a73f27cb0fe48cb655ed6f59b6889788359072a2562dfed2f502914e6390632294ba533a81ae712be7cf1478c298a686e6d59a64f7d4de88b8729a4ec1a3a65d79d074488317c64b034bbec36b4617cbcc0425dfa87e57828822e2fc6907161682d102e99dd0a660f89b51174fbb80e81cab8f066f4ae1148ab77a7b2cc1b322a318249b2609d7f3c31a606ff0c043b539818a2eddf0ef3d4bbc7bb6d007213d65bd6c7721b49846fd7a10150ce34c4657721fff60e1628bbef687d93db05b7e4b36d7db12e40e1a428c0ff7e08db889e4b369b5096f23ed031f1d17656f0d528cf2466341bd189b0ece3860febe1efef73063e2af48cb10d1f9df2f67f81a96adfdf76f276939425d52b8197582651e008beb2fc16d9a265f0a89ee680412ace2da5a9e51650f79b7aceeff59a2547db7d0f8a9a982196b971c5ef49dce43cae2237f14fe771c42f9b1a52cd6185199564ac9a5914439315bd4dc857426c0cf3deff5232242a34414054089e46f9c40728d03ea7584d0b592c9d5530f283d7d3d2ed1fbedec4ceaa45ad961802668a694bad400c3621133ce55f067d4f8e23de5f414ca04d31f964790a9cc15b235b0da1a401fb5b92320fcc50cfabe97db3c432b15c5306e516c75365b1de4a9fc2f21ed6436dfffe2b2913cf8dd554445c2b9ec1dea2a576de426c5535c39d12bf225f6aabb65c64b10b916d41c1f33248fd0"
+                        "bytes": "2afd95a19b010ede9f6b02dec1d9cbd196b7fd8d620cba481e5ed3b12ef074ef574879224b59c660f0f70e7c21dae8e23d72f7e7e75743a5008a90a7ada4421cf83ec0be773d1cfcdb91140f761387ba1eb8ee0035bbce30d3ee89935e48dde8a7a9fef11c4dd1848e081b94ffc68f79c0abeccf343445c1bda5082dec9ae6a86b288e8ff2979d28461771e827ac7ecb6715adebe39cdd7bbba1921d468ffd9cea8a831cbc79baa19eabc822e14dfe550bcead498f82d6f6bde18855459229c27dc81a06457797fefa5660c42ac3c1f23a3bddb646ad1889be5b671c92c2a8c8d44adbcb376d898515c29ee7d111a1d96bae3f51823c205221a022bf4022d126841295ebeed263ba509fa2b3fb071005f37db1f64ba060e5561672923b03b8df62d22abc8be123b3c198101971c84290f9443148e56e14c2ef0f338070de4eeeec26d444980e644b8c698c4f203bc7078e24d3a0c5004865c76330738897fd36cbed9ab1f731f4d75155e990ef28f54611090c4874d44d87552485045e8f2037ec24249cc43d132c199d5b35dc6dc5b99014b6c2251a4ea8607cd0ea111d1b4bcc6792648f1356af32ca4fbf7a4471311179ffa4ebd0be3df8b4b812b40f761540824f9cd1777ee4cf5bfef2068dba41223cd956341f53d0493c2da0bd0d39fccc0b77c4f70e35ce2ba4fe6a067e7d33972a68b2b8113bb2e8a5a138d0ceaffc2d3380ea18c58e99424180b30684e33e8e892f127afad957cf205570f2929adaef91613b5c43b9976bd45345ccf65ef543d73e20864b5e562b302c0bfd037d3575e8de83a1d7510d19637b2677f014b5fdbaf68987daa5e491d01fa57a2bbf410cc8acbd96fa0cb5f8a328ae4592cc38a30f874e6b280496adeda1ebef417983e5c33e7fb86dc4805fafddae0c596e0a61c4b4a4b0b5d240f019ba578caaaae5982dd3d797b854efc32bb7f1916cc0627f5b7ecc014253707848e212dcdfebd7b6d391022b05b88a3709d43c71ecbd426402ab066cd0462b07f4e264c94cd8d8e1a8f1d756027b49c0dca7723ffbf4997f4dfbc3fb76be49e6241cd89c58a15826e16fde6475311d407add872e6e8be9ba2f8d1baa47fb67df25a9b82873f0dab2847c9afcf6467a046d0d88341cf0aea62569e3c33d27e6a7fbfed5d02e68f909a09a918da61ac82d84440f94be3d118006b1f215bfd9327603695451a1dedd15251312b115953725f4c67067ac79460ae79b47f59281e4115ca7010eaf5b3a2a3d27a0c3048f3dfa2992a43249c81125bf358c5e1b891d82ab5c699c03e8487326ab0d6ea2b27237b931d1c0cacf0cc2d03005b7c332f890469375123b89d9a1e802ef4840560ae8304d63de77be99332e85f16e626a6ace55078c06d1f2407ce5077cdea63c80fb2716956c28f0598e35fb749773a35dd76cebde7a9853cd515ce1b9cf97da231cb1b8fb8fb54d8152f2f7b61e1ba4ce8c6701c2afef138d03d0bb013f6be9e596d3273363567ebbf8c8bfa400ca2acc3e8c75b3e7b16b0a6548869776fe40b44ee911280139d16f1cc4e1546a66610a70ab35b77f5c851ceff50b8c751b68c2c251f1ad12ae71b43e45ca9b756b685d6f6a29d4c3d446eb9366a886ff41ac12faf1813b8af4806f12bea87a3a7f6a2a090c37647d82b0aa33f7f63f68d288e22c5db51f283a50042ea898774c5bc79246db811d6e1ab80053212022eaab8c9e80316feeed416a5bc4c3ade14e3d5839fa599849639d9caa3bfc6bdbcef08e6918068a53ab552920aba4bdbd6613513a9740277b40ae46fc294d668785ac4fa74f402760c3330090b87f08569897feeff246797c098f3611"
                       }
                     },
                     {
@@ -985,7 +1140,7 @@
                         ]
                       },
                       "val": {
-                        "i128": "10000000000"
+                        "i128": "5000000000"
                       }
                     }
                   ]
@@ -1022,7 +1177,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "7000000000"
+                      "i128": "3500000000"
                     }
                   },
                   {
@@ -1074,7 +1229,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "2000000000"
+                      "i128": "1000000000"
                     }
                   },
                   {
@@ -1126,7 +1281,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "1000000000"
+                      "i128": "500000000"
                     }
                   },
                   {
@@ -1178,7 +1333,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "90000000000"
+                      "i128": "95000000000"
                     }
                   },
                   {

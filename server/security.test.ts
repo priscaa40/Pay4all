@@ -26,7 +26,7 @@ function startServer(env: NodeJS.ProcessEnv, port: number): ChildProcess {
       PORT: String(port),
       HOST: "127.0.0.1",
       VERCEL: "",
-      PAY4ALL_STORE_PATH: `/tmp/pay4all-security-${port}.json`,
+      PAYLLAR_STORE_PATH: `/tmp/payllar-security-${port}.json`,
     },
     stdio: "ignore",
     detached: true,
@@ -51,10 +51,10 @@ test("passkey sessions ignore caller chosen workspace ids and stale credentials"
   const one = await testPasskey(port)("register");
   const two = await testPasskey(port)("register");
   const request = (headers: Record<string, string>) => fetch(root + "/api/state", { headers });
-  assert.match(one.cookie, /^pay4all_session=[0-9a-f]{64}$/);
-  assert.equal((await request({ "x-pay4all-session": one.result.credentialIdHex })).status, 401);
+  assert.match(one.cookie, /^payllar_session=[0-9a-f]{64}$/);
+  assert.equal((await request({ "x-payllar-session": one.result.credentialIdHex })).status, 401);
   assert.equal(
-    (await request({ cookie: two.cookie, "x-pay4all-credential": one.result.credentialIdHex })).status,
+    (await request({ cookie: two.cookie, "x-payllar-credential": one.result.credentialIdHex })).status,
     401,
   );
   assert.equal((await request({ cookie: one.cookie })).status, 200);

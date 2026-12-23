@@ -1,6 +1,6 @@
 import { requestState, state } from "./request-state.js";
 import { loadStore, saveStore } from "./store.js";
-import type { Business } from "./business.js";
+import type { Business, Schedule } from "./business.js";
 export type Workspace = {
   businessName: string;
   passkey: {
@@ -11,6 +11,8 @@ export type Workspace = {
     counter: number;
   } | null;
   ledger?: Business;
+  running?: { plan: Schedule; tx: string; expires: number };
+  schedulesFrozen?: boolean;
   checkoutWallets?: Record<string, { token: string; address: string; expires: number }>;
   recoveryTx?: { contract: string; tx: string; until: number };
 };

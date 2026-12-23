@@ -10,9 +10,9 @@ use soroban_sdk::{
     token, vec, Address, BytesN, Env, MuxedAddress, String, TryFromVal,
 };
 
-use pay4all_price_feed::{PriceFeedContract, PriceFeedContractClient};
+use payllar_price_feed::{PriceFeedContract, PriceFeedContractClient};
 
-use crate::{Pay4AllError, Pay4AllRouter, Pay4AllRouterClient, SplitRule, PQ_CONTEXT};
+use crate::{PayllarError, PayllarRouter, PayllarRouterClient, SplitRule, PQ_CONTEXT};
 
 const ONE_USD: i128 = 100_000_000_000_000; // 14 decimals ($1.00)
 
@@ -92,7 +92,7 @@ fn setup() -> Fixture<'static> {
 
     let feeds = vec![&env, feed1_id.clone(), feed2_id.clone(), feed3_id.clone()];
     let router_id = env.register(
-        Pay4AllRouter,
+        PayllarRouter,
         (
             owner.clone(),
             token_id.clone(),
@@ -146,7 +146,7 @@ fn sign_pq(sk: &ml_dsa_44::PrivateKey, msg: &[u8]) -> [u8; 2420] {
 #[test]
 fn test_invoice_muxed_auto_split_happy_path() {
     let f = setup();
-    let router = Pay4AllRouterClient::new(&f.env, &f.router_id);
+    let router = PayllarRouterClient::new(&f.env, &f.router_id);
     let tok = token::Client::new(&f.env, &f.token_id);
 
     let inv = router.create_invoice(
@@ -176,13 +176,13 @@ fn test_invoice_muxed_auto_split_happy_path() {
 
     // Double-pay rejected
     let dup = router.try_pay_invoice(&f.payer, &dest);
-    assert_eq!(dup, Err(Ok(Pay4AllError::InvoiceAlreadyPaid)));
+    assert_eq!(dup, Err(Ok(PayllarError::InvoiceAlreadyPaid)));
 }
 
 #[test]
 fn test_invalid_split_rules_rejected() {
     let f = setup();
-    let router = Pay4AllRouterClient::new(&f.env, &f.router_id);
+    let router = PayllarRouterClient::new(&f.env, &f.router_id);
     let bad_rules = vec![
         &f.env,
         SplitRule {
@@ -197,13 +197,13 @@ fn test_invalid_split_rules_rejected() {
         },
     ];
     let res = router.try_set_split_rules(&bad_rules);
-    assert_eq!(res, Err(Ok(Pay4AllError::InvalidSplitRules)));
+    assert_eq!(res, Err(Ok(PayllarError::InvalidSplitRules)));
 }
 
 #[test]
 fn test_multi_oracle_outlier_trips_circuit_breaker_and_blocks_settlement() {
     let f = setup();
-    let router = Pay4AllRouterClient::new(&f.env, &f.router_id);
+    let router = PayllarRouterClient::new(&f.env, &f.router_id);
     let feed3 = PriceFeedContractClient::new(&f.env, &f.feed3_id);
     let tok = token::Client::new(&f.env, &f.token_id);
 
@@ -232,7 +232,7 @@ fn test_multi_oracle_outlier_trips_circuit_breaker_and_blocks_settlement() {
     // Reset fails while feed is still manipulated
     assert_eq!(
         router.try_reset_circuit_breaker(),
-        Err(Ok(Pay4AllError::OracleFeedsHealthyRequired))
+        Err(Ok(PayllarError::OracleFeedsHealthyRequired))
     );
 
     // Restore feed #3 and reset circuit breaker -> settlement now succeeds
@@ -249,7 +249,7 @@ fn test_multi_oracle_outlier_trips_circuit_breaker_and_blocks_settlement() {
 #[test]
 fn test_stale_oracle_trips_circuit_breaker() {
     let f = setup();
-    let router = Pay4AllRouterClient::new(&f.env, &f.router_id);
+    let router = PayllarRouterClient::new(&f.env, &f.router_id);
     let inv = router.create_invoice(
         &String::from_str(&f.env, "Stale Test"),
         &100_0000000,
@@ -271,7 +271,7 @@ fn test_stale_oracle_trips_circuit_breaker() {
 #[test]
 fn test_recurring_payout_schedule_and_timing() {
     let f = setup();
-    let router = Pay4AllRouterClient::new(&f.env, &f.router_id);
+    let router = PayllarRouterClient::new(&f.env, &f.router_id);
     let tok = token::Client::new(&f.env, &f.token_id);
 
     let sched = router.create_recurring(
@@ -290,7 +290,7 @@ fn test_recurring_payout_schedule_and_timing() {
     // Immediately re-executing before interval fails
     assert_eq!(
         router.try_execute_recurring(&1),
-        Err(Ok(Pay4AllError::RecurringNotDue))
+        Err(Ok(PayllarError::RecurringNotDue))
     );
 
     // Advance time by 60s & refresh feeds -> second execution succeeds
@@ -305,7 +305,7 @@ fn test_recurring_payout_schedule_and_timing() {
 #[test]
 fn test_post_quantum_ml_dsa_44_emergency_freeze_and_owner_recovery() {
     let f = setup();
-    let router = Pay4AllRouterClient::new(&f.env, &f.router_id);
+    let router = PayllarRouterClient::new(&f.env, &f.router_id);
 
     let inv = router.create_invoice(
         &String::from_str(&f.env, "PQ Freeze Test"),
@@ -335,13 +335,13 @@ fn test_post_quantum_ml_dsa_44_emergency_freeze_and_owner_recovery() {
     let dest = muxed_contract_for_invoice(&f.env, &f.router_id, inv.id);
     assert_eq!(
         router.try_pay_invoice(&f.payer, &dest),
-        Err(Ok(Pay4AllError::ContractFrozen))
+        Err(Ok(PayllarError::ContractFrozen))
     );
 
     // Replay of nonce 0 is rejected
     assert_eq!(
         router.try_emergency_freeze_pq(&0u64, &symbol_short!("REPLAY"), &sig),
-        Err(Ok(Pay4AllError::InvalidNonce))
+        Err(Ok(PayllarError::InvalidNonce))
     );
 
     // Backup guardian signs ML-DSA-44 recovery for new_owner at nonce 1
@@ -374,7 +374,7 @@ fn test_post_quantum_ml_dsa_44_emergency_freeze_and_owner_recovery() {
 #[test]
 fn test_missing_muxed_id_and_wrong_contract_rejected() {
     let f = setup();
-    let router = Pay4AllRouterClient::new(&f.env, &f.router_id);
+    let router = PayllarRouterClient::new(&f.env, &f.router_id);
     router.create_invoice(
         &String::from_str(&f.env, "Muxed Validation"),
         &100_0000000,
@@ -385,21 +385,21 @@ fn test_missing_muxed_id_and_wrong_contract_rejected() {
     let plain_dest = MuxedAddress::from(&f.router_id);
     assert_eq!(
         router.try_pay_invoice(&f.payer, &plain_dest),
-        Err(Ok(Pay4AllError::MissingMuxedInvoiceId))
+        Err(Ok(PayllarError::MissingMuxedInvoiceId))
     );
 
     // Muxed address pointing to a different contract fails with WrongDestinationContract
     let wrong_dest = muxed_contract_for_invoice(&f.env, &f.feed1_id, 1001);
     assert_eq!(
         router.try_pay_invoice(&f.payer, &wrong_dest),
-        Err(Ok(Pay4AllError::WrongDestinationContract))
+        Err(Ok(PayllarError::WrongDestinationContract))
     );
 }
 
 #[test]
 fn test_freeze_blocks_recurring_payout() {
     let f = setup();
-    let router = Pay4AllRouterClient::new(&f.env, &f.router_id);
+    let router = PayllarRouterClient::new(&f.env, &f.router_id);
     router.create_recurring(
         &symbol_short!("SALARY"),
         &f.contractor,
@@ -422,6 +422,6 @@ fn test_freeze_blocks_recurring_payout() {
 
     assert_eq!(
         router.try_execute_recurring(&1),
-        Err(Ok(Pay4AllError::ContractFrozen))
+        Err(Ok(PayllarError::ContractFrozen))
     );
 }

@@ -1,5 +1,6 @@
+import { Equivalent } from "./Currency";
 import { useState, useEffect } from "react";
-import { type Customer, type Rule, type State, fmt, reason, post } from "./payments";
+import { unitsOf, type Customer, type Rule, type State, fmt, reason, post } from "./payments";
 import { Steps } from "./Controls";
 import { Distribution } from "./Splits";
 
@@ -95,7 +96,7 @@ export function InvoiceEditor({ data, initial, link, busy, cancel, createCustome
     };
   }, [amount, currency, valid, fiat, retry]);
   const name = link ? "payment link" : "invoice";
-  const value = valid ? (fiat ? current?.amount : String(Math.round(Number(amount) * 1e7))) : undefined;
+  const value = valid ? (fiat ? current?.amount : String(unitsOf(amount))) : undefined;
   const summary = (
     <>
       <div className="line">
@@ -138,11 +139,16 @@ export function InvoiceEditor({ data, initial, link, busy, cancel, createCustome
         </div>
       )}
       {!shareOK && <p role="alert">Leave a positive share for each destination.</p>}
-      <Distribution rules={rules} amount={value} />
+      <Distribution rules={rules} amount={value} reserves={data.reserves} />
+      {rules.some(
+        (r) => r.save && data.reserves.some((f) => f.id === r.reserveId && f.mode !== "continue"),
+      ) && (
+        <small>Shares are estimates. Once a goal is full, its share goes to your receiving address.</small>
+      )}
       {fiat && (
         <small>
-          Amounts in XLM are estimates. Your customer pays the equivalent of {amount || "the invoice amount"}{" "}
-          {currency} at checkout.
+          Your customer pays in XLM. We calculate the equivalent of {amount || "the amount"} {currency} at
+          checkout.
         </small>
       )}
     </>
@@ -184,6 +190,7 @@ export function InvoiceEditor({ data, initial, link, busy, cancel, createCustome
               <strong className="big">
                 {amount} {currency}
               </strong>
+              {!fiat && value && <Equivalent amount={value} />}
               {fiat && current && <small>Estimated value · {fmt(current.amount)}</small>}
               {due && <p>Due {due}</p>}
               {note && <p>{note}</p>}
@@ -303,17 +310,16 @@ export function InvoiceEditor({ data, initial, link, busy, cancel, createCustome
                     onChange={(e) => setAmount(e.target.value)}
                   />
                 </label>
-                {!link && (
-                  <label>
-                    Currency
-                    <select value={currency} onChange={(e) => setCurrency(e.target.value)}>
-                      {["XLM", "USD", "GBP", "EUR", "NGN"].map((unit) => (
-                        <option key={unit}>{unit}</option>
-                      ))}
-                    </select>
-                  </label>
-                )}
+                <label>
+                  Currency
+                  <select value={currency} onChange={(e) => setCurrency(e.target.value)}>
+                    {["XLM", "USD", "GBP", "EUR", "NGN"].map((unit) => (
+                      <option key={unit}>{unit}</option>
+                    ))}
+                  </select>
+                </label>
               </div>
+              {!fiat && value && <Equivalent amount={value} />}
               {fiat && valid && (
                 <div aria-live="polite" className="estimate">
                   {error ? (

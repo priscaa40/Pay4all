@@ -17,7 +17,7 @@ async function bounded<T>(promise: Promise<T>, ms = 6000): Promise<T> {
 
 async function checkNetwork(wallet: Extension) {
   const network = await bounded(wallet.getNetwork());
-  if (network.error || !network.networkPassphrase) throw new Error("Unlock your wallet so Pay4All can check the network.");
+  if (network.error || !network.networkPassphrase) throw new Error("Unlock your wallet so Payllar can check the network.");
   if (network.networkPassphrase !== TESTNET) {
     throw new Error("Switch your wallet to Stellar Testnet, then try again. Your saved address hasn’t changed.");
   }

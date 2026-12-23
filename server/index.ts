@@ -1,4 +1,5 @@
-import { quote } from "./rates.js";
+import { installScheduler } from "./scheduler.js";
+import { quote, displayRates } from "./rates.js";
 import { config } from "dotenv";
 import express, { type Request, type Response } from "express";
 import { readFileSync, existsSync } from "node:fs";
@@ -50,11 +51,11 @@ import { scAddress, scBytes, scI128, scU64 } from "./stellar.js";
 config({ path: [".env.testnet", ".env"], quiet: true });
 const manifest = JSON.parse(readFileSync("deployments/business.json", "utf8"));
 const app = express();
-if (process.env.PAY4ALL_STORE && process.env.PAY4ALL_STORE !== "firestore")
-  throw Error("Invalid PAY4ALL_STORE.");
-const hosted = process.env.PAY4ALL_STORE === "firestore";
-const cookieName = hosted ? "__session" : "pay4all_session";
-if (hosted && !process.env.PAY4ALL_ORIGIN) throw Error("Set PAY4ALL_ORIGIN");
+if (process.env.PAYLLAR_STORE && process.env.PAYLLAR_STORE !== "firestore")
+  throw Error("Invalid PAYLLAR_STORE.");
+const hosted = process.env.PAYLLAR_STORE === "firestore";
+const cookieName = hosted ? "__session" : "payllar_session";
+if (hosted && !process.env.PAYLLAR_ORIGIN) throw Error("Set PAYLLAR_ORIGIN");
 function cookie(req: Request) {
   const raw = String(req.headers.cookie || "")
     .split(";")
@@ -67,7 +68,7 @@ const random = () => randomBytes(32).toString("hex");
 function origin(req: Request) {
   const host = req.get("host") || "";
   return new URL(
-    process.env.PAY4ALL_ORIGIN ||
+    process.env.PAYLLAR_ORIGIN ||
       (/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host) ? "http" : "https") + "://" + host,
   ).origin;
 }
@@ -85,7 +86,7 @@ const hits = new Map<string, { count: number; expiry: number }>();
 app.use("/api", (req, res, next) => {
   res.set("Cache-Control", "private, no-store");
   if (req.method === "POST" && req.headers.origin !== origin(req))
-    return res.status(403).json({ error: "Open Pay4All directly and try again." });
+    return res.status(403).json({ error: "Open Payllar directly and try again." });
   if (req.method === "POST" && !req.is("application/json"))
     return res.status(415).json({ error: "Expected JSON." });
   const id = cookie(req) || req.ip || "anon";
@@ -98,8 +99,11 @@ app.use("/api", (req, res, next) => {
 });
 if (hosted) {
   const { firestoreStore } = await import("./cloud-store.js");
-  app.use(firestoreStore(cookie));
-}
+  const { Firestore } = await import("@google-cloud/firestore");
+  const db = new Firestore();
+  installScheduler(app, db);
+  app.use(firestoreStore(cookie, db));
+} else if (!process.env.VERCEL) installScheduler(app);
 type Handler = (req: Request, res: Response) => Promise<unknown> | unknown;
 function api(method: "post" | "get", path: string, fn: Handler) {
   app[method]("/api/" + path, async (req: Request, res: Response) => {
@@ -111,7 +115,7 @@ function api(method: "post" | "get", path: string, fn: Handler) {
         res.status(400).json({ error: err.message });
         return;
       }
-      console.error("Pay4All request", path, err instanceof Error ? err.name : "Error");
+      console.error("Payllar request", path, err instanceof Error ? err.name : "Error");
       res.status(503).json({
         error: "Couldn’t confirm this with Stellar Testnet. Refresh to check the status before trying again.",
       });
@@ -121,7 +125,7 @@ function api(method: "post" | "get", path: string, fn: Handler) {
 function session(req: Request) {
   const id = signedInWorkspace(cookie(req));
   const s = id && sessionExists(id) ? workspace(id) : null;
-  const key = req.get("x-pay4all-credential");
+  const key = req.get("x-payllar-credential");
   if (
     !s ||
     !s.passkey ||
@@ -197,7 +201,7 @@ api("post", "recovery/prepare", async (req) => {
   const { fresh, key, contract } = recoverable(req);
   const signature = Buffer.from(req.body.signature, "base64url");
   need(signature.length === 2420, "Invalid recovery file.");
-  const sponsor = await relay("SPONSOR");
+  const sponsor = await relay("SPONSOR", contract);
   const tx = await build(
     sponsor.publicKey(),
     new Contract(contract).call("recover", scBytes(key), scBytes(signature)),
@@ -214,6 +218,7 @@ api("post", "recovery/finish", async (req, res) => {
   const s = previous.session;
   s.passkey = fresh.passkey;
   s.ledger!.backup = false;
+  s.schedulesFrozen = false;
   s.ledger!.history.unshift({ id: uid(), kind: "Recover", at: new Date().toISOString(), hash });
   fresh.passkey = null;
   delete fresh.recoveryTx;
@@ -230,6 +235,7 @@ api("post", "setup", async (req) => {
       rules: [],
       invoices: [],
       schedules: [],
+      reserves: [],
       customers: [],
       rateKeys: {},
       pending: {},
@@ -279,10 +285,12 @@ function store(b: Business, a: Attempt) {
 }
 function finish(s: Workspace, a: Attempt, result: { hash: string; result: any }) {
   const b = s.ledger!;
-  if (a.change.kind === "Payment")
-    need(String(result.result) === a.change.amount, "The network did not confirm settlement.");
+  const allocations =
+    a.change.kind === "Payment" && Array.isArray(result.result) ? result.result.map(String) : undefined;
   if (a.nonce) need(String(result.result) === String(BigInt(a.nonce) + 1n), "Check the approval status.");
-  apply(b, a, result.hash);
+  apply(b, a, result.hash, allocations);
+  if (a.change.kind === "Freeze" || a.change.kind === "Unfreeze")
+    s.schedulesFrozen = a.change.kind === "Freeze";
   if (a.change.name) s.businessName = a.change.name;
   if (a.change.invoice) {
     const i = a.change.invoice;
@@ -333,6 +341,7 @@ api("post", "customers", (req) => {
   persistSessions();
   return customer;
 });
+api("get", "rates", displayRates);
 api("post", "quote", async (req) => {
   business(req);
   const { amount, price, local, currency } = await quote(String(req.body.currency), String(req.body.local));
@@ -350,13 +359,13 @@ api("post", "fund", async (req) => {
   const b = business(req);
   need(
     b.rules[0]?.recipient === b.contract && !b.funded,
-    "Starter funds are only available once for a Pay4All wallet.",
+    "Starter funds are only available once for a Payllar wallet.",
   );
   need(
     !Object.values(b.pending).some((a) => a.change.kind === "Fund"),
     "Check the existing funding request first.",
   );
-  const payer = await relay("PAYER");
+  const payer = await relay("PAYER", b.contract);
   const tx = await build(
     payer.publicKey(),
     new Contract(token).call(
@@ -498,13 +507,21 @@ api("get", "state", async (req, res) => {
   const b = s.ledger;
   if (!b) return { name: s.businessName };
   const { pending, rateKeys, ...details } = b;
-  const values = await balances(b.contract);
-  if (b.rules.length && b.rules[0].recipient !== b.contract)
-    values.business = String(await read(token, "balance", scAddress(b.rules[0].recipient)));
+  const { funds, ...values } = await balances(b.contract);
+  need(
+    b.reserves.every((f) => funds[f.id]) && b.reserves.length === Object.keys(funds).length,
+    "Refresh to sync your reserve balances.",
+  );
+  const external =
+    b.rules.length && b.rules[0].recipient !== b.contract
+      ? String(await read(token, "balance", scAddress(b.rules[0].recipient)))
+      : undefined;
   const examplesInUse = b.rules.filter((r) => addresses.includes(r.recipient)).map((r) => r.recipient);
   return {
     ...details,
     ...values,
+    reserves: b.reserves.map((f) => ({ ...f, ...funds[f.id] })),
+    external,
     name: s.businessName,
     examplesInUse,
     needsSync: Object.values(pending).some(envelope),
@@ -512,7 +529,7 @@ api("get", "state", async (req, res) => {
 });
 api("get", "export.csv", (req, res) => {
   const b = business(req);
-  const rows = [["Date", "Action", "Invoice", "XLM", "Recipient or source", "Transaction"]];
+  const rows = [["Date", "Action", "Invoice", "XLM", "Recipient or source", "Transaction", "Reserve"]];
   for (const h of b.history) {
     rows.push([
       h.at,
@@ -521,6 +538,10 @@ api("get", "export.csv", (req, res) => {
       h.amount ? (Number(h.amount) / 1e7).toFixed(7) : "",
       h.target || "",
       h.hash,
+      b.reserves
+        .find((f) => f.id === h.reserveId)
+        ?.name.replace(/[^a-zA-Z0-9 ._-]/g, "")
+        .trim() || "",
     ]);
     const invoice = b.invoices.find((i) => i.id === h.invoice);
     if (invoice && h.allocations)
@@ -534,12 +555,13 @@ api("get", "export.csv", (req, res) => {
           (Number(n) / 1e7).toFixed(7),
           rule.recipient,
           h.hash,
+          rule.save ? label : "",
         ]);
       }
   }
   res
     .type("text/csv")
-    .attachment("pay4all.csv")
+    .attachment("payllar.csv")
     .send(rows.map((r) => r.join(",")).join("\r\n"));
 });
 app.use("/api", (_, res) => res.status(404).json({ error: "Not found" }));

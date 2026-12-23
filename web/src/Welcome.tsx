@@ -1,7 +1,7 @@
 import { Busy } from "./Controls";
 import { useEffect, useRef, useState } from "react";
 import { api, openWorkspace, prepareSignIn } from "./api";
-import { IconFace, IconInvoice, IconLock, IconRepeat } from "./icons";
+import { IconFace, IconInvoice, IconLock, IconRepeat, IconWallet } from "./icons";
 import type { WorkspaceSession } from "./types";
 import "./welcome.css";
 
@@ -11,7 +11,7 @@ export function Wordmark() {
       <svg width="31" height="31" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
         <path d="M3 29V11A9 9 0 0 1 12 2h8a10 10 0 0 1 9.6 7.2H13a3 3 0 0 0-3 3V22a7 7 0 0 1-7 7ZM12.6 17v-3A2.6 2.6 0 0 1 15 11.5h15a10.2 10.2 0 0 1-10.1 10.3h-7.3V17ZM12.6 24.2h7.8l-7.8 6.1z" />
       </svg>
-      Pay4All
+      Payllar
     </span>
   );
 }
@@ -108,7 +108,7 @@ export function Welcome({
         if (active) setReady(true);
       })
       .catch(() => {
-        if (active) setError("Pay4All is unavailable. Refresh to try again.");
+        if (active) setError("Payllar is unavailable. Refresh to try again.");
       });
     return () => {
       active = false;
@@ -162,7 +162,7 @@ export function Welcome({
       <Busy message={busy ? "Waiting for your passkey…" : ""} />
       <div className="ambient" />
       <header className="pay-header">
-        <button disabled={busy} onClick={() => change("home")} aria-label="Pay4All homepage">
+        <button disabled={busy} onClick={() => change("home")} aria-label="Payllar homepage">
           <Wordmark />
         </button>
         {screen === "home" ? (
@@ -232,9 +232,14 @@ export function Welcome({
                 <IconRepeat size={26} />
                 <h3>Get paid in XLM</h3>
                 <p>
-                  Your customer pays once. Pay4All records the payment and sends each share to the right
+                  Your customer pays once. Payllar records the payment and sends each share to the right
                   wallet.
                 </p>
+              </article>
+              <article>
+                <IconWallet size={26} />
+                <h3>No transaction fees</h3>
+                <p>Payllar covers the Stellar network fee for you and your customers.</p>
               </article>
             </div>
           </section>
@@ -249,12 +254,12 @@ export function Welcome({
                 Set money aside.
               </h2>
               <p>
-                Choose how much to keep for your business, set aside for tax and share with a partner. Each
-                payment splits automatically.
+                Choose who gets a share of each payment. Set a savings goal and let Payllar set money aside as
+                your customers pay.
               </p>
               <p>
-                Set aside part of each payment in Reserve. Send money whenever you’re ready and approve each
-                transfer with your passkey.
+                Schedule payments from your available balance or a reserve. Approve the recipient, amount and
+                frequency once with your passkey.
               </p>
             </div>
             <Planner />
@@ -267,13 +272,8 @@ export function Welcome({
               </div>
               <h2>One less password to remember.</h2>
               <p>
-                When you sign in with Face ID, your device confirms it’s you. Pay4All never sees or stores
+                When you sign in with Face ID, your device confirms it’s you. Payllar never sees or stores
                 your face.
-              </p>
-              <h3 className="fee-heading">No network fees.</h3>
-              <p>
-                Send and receive payments without worrying about transaction fees. Pay4All covers them for
-                you.
               </p>
               <button className="pay-link" onClick={start} disabled={!ready}>
                 {cta} →
@@ -283,13 +283,13 @@ export function Welcome({
               <details open>
                 <summary>How does my passkey work?</summary>
                 <p>
-                  Your device unlocks your passkey with Face ID, a fingerprint or your screen lock. Pay4All
+                  Your device unlocks your passkey with Face ID, a fingerprint or your screen lock. Payllar
                   checks the proof from your device each time you sign in.
                 </p>
               </details>
               <details>
                 <summary>Do I need a wallet?</summary>
-                <p>Create a Pay4All wallet with your passkey or use a Stellar Testnet receiving address.</p>
+                <p>Create a Payllar wallet with your passkey or use a Stellar Testnet receiving address.</p>
               </details>
               <details>
                 <summary>Does my customer need an account?</summary>
@@ -317,8 +317,8 @@ export function Welcome({
               {register
                 ? "Enter your business name, then save a passkey to open your workspace."
                 : mac
-                  ? "Choose your saved Pay4All passkey. Use Touch ID or your Mac password if prompted."
-                  : "Choose your saved Pay4All passkey and unlock it on your device."}
+                  ? "Choose your saved Payllar passkey. Use Touch ID or your Mac password if prompted."
+                  : "Choose your saved Payllar passkey and unlock it on your device."}
             </p>
             {register && (
               <>
@@ -366,7 +366,7 @@ export function Welcome({
             )}
             {!register && retry && <small>Use a passkey created for {window.location.hostname}.</small>}
             <div className="account-switch">
-              <span>{register ? "Already have an account?" : "New to Pay4All?"}</span>
+              <span>{register ? "Already have an account?" : "New to Payllar?"}</span>
               <button type="button" disabled={busy} onClick={() => change(register ? "signin" : "register")}>
                 {register ? "Sign in" : "Sign up"}
               </button>

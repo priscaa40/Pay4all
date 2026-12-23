@@ -30,8 +30,8 @@ function startServer(port: number): ChildProcess {
       OWNER_SECRET: "",
       SPONSOR_SECRET: "",
       PAYER_SECRET: "",
-      PAY4ALL_OWNER_PASSKEY_HEX: "",
-      PAY4ALL_STORE_PATH: `/tmp/pay4all-api-${port}.json`,
+      PAYLLAR_OWNER_PASSKEY_HEX: "",
+      PAYLLAR_STORE_PATH: `/tmp/payllar-api-${port}.json`,
     },
     stdio: "ignore",
     detached: true,
@@ -54,7 +54,7 @@ test("SPA fallback serves index.html for app routes and static icons", async () 
   mkdirSync(publicDir, { recursive: true });
   const createdIndex = !existsSync(indexPath);
   const createdFavicon = !existsSync(faviconPath);
-  if (createdIndex) writeFileSync(indexPath, "<!doctype html><title>Pay4All</title><div id='root'></div>");
+  if (createdIndex) writeFileSync(indexPath, "<!doctype html><title>Payllar</title><div id='root'></div>");
   if (createdFavicon) writeFileSync(faviconPath, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
 
   const port = 3473;
@@ -65,7 +65,7 @@ test("SPA fallback serves index.html for app routes and static icons", async () 
       const res = await fetch(`http://127.0.0.1:${port}${path}`);
       assert.equal(res.status, 200, path);
       const text = await res.text();
-      assert.match(text, /Pay4All|root/);
+      assert.match(text, /Payllar|root/);
     }
     const health = await fetch(`http://127.0.0.1:${port}/api/health`);
     assert.equal(health.status, 200);

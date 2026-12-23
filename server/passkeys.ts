@@ -51,7 +51,7 @@ export async function beginPasskey(cookie: string, origin: string, input: Partia
   const options =
     action === "register"
       ? await generateRegistrationOptions({
-          rpName: "Pay4All",
+          rpName: "Payllar",
           rpID,
           timeout: 120_000,
           userName: name,

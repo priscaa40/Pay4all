@@ -64,7 +64,7 @@
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  background: conic-gradient(var(--business) var(--share), var(--reserve) 0);
+  background: conic-gradient(var(--business) var(--share), var(--reserve) 0 var(--reserve-end), #dab0ff 0);
   mask: radial-gradient(closest-side, transparent calc(100% - 13px), #000 calc(100% - 12px));
   z-index: -1;
 }
@@ -532,5 +532,280 @@
 @media print {
   .live .workspace-header.checkout-header {
     display: none;
+  }
+}
+
+.live .balance-legend .outside-balance span::before {
+  background: #dab0ff;
+}
+.live .amount-controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.live .currency-select {
+  width: auto;
+  min-width: 70px;
+  border: 1px solid #ffffff2e;
+  border-radius: 13px;
+  background: #ffffff0e;
+  color: inherit;
+  padding: 7px 9px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  color-scheme: dark;
+}
+.live .currency-select option {
+  background: #181a20;
+}
+.live .currency-select:focus-visible {
+  outline: 2px solid #b7cafa;
+}
+.live .sheet .equivalent,
+.live .overview .equivalent {
+  font-size: 13px;
+  letter-spacing: 0;
+  font-weight: 400;
+  line-height: 1.45;
+  color: #cad2df;
+  margin-top: 3px;
+}
+.live .balance-ring .equivalent {
+  max-width: 77%;
+  margin: 6px auto 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.live .balance-legend {
+  gap: 13px;
+}
+.live .balance-legend .equivalent {
+  font-size: 12px;
+}
+.live .recent-heading,
+.live .recent-entry {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) minmax(72px, 12%) minmax(124px, 21%) minmax(150px, 19%);
+  align-items: center;
+  gap: 13px;
+  color: inherit;
+}
+.live .recent-heading {
+  padding: 21px 0 9px;
+  color: #bec3ca;
+  border-bottom: 1px solid #fff2;
+  font-size: 12px;
+}
+.live .recent-heading span:first-child {
+  grid-column: span 2;
+}
+.live .recent-heading span:nth-last-child(-n + 2),
+.live .tx-link {
+  text-align: right;
+}
+.live .recent .recent-entry:hover {
+  color: inherit;
+}
+.live .recent .entry-amount {
+  width: auto;
+}
+.live .tx-link {
+  font-size: 13px;
+  color: #c4d5ff;
+  font-variant-numeric: tabular-nums;
+  justify-self: end;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.live .tx-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.live .activity-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(150px, 18%);
+  align-items: center;
+}
+.live .activity-row:hover {
+  background: none;
+}
+.live .preferences {
+  border-radius: 26px;
+  padding: 4px clamp(20px, 4vw, 42px);
+}
+.live .pref-group {
+  padding: 22px 0;
+}
+.live .pref-group + .pref-group {
+  border-top: 1px solid #fff2;
+}
+.live .pref-group h2 {
+  font-weight: 600;
+  font-size: 19px;
+  letter-spacing: -0.035em;
+  margin: 0 0 8px;
+}
+.live .pref-group > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+}
+.live .pref-group > div > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.live .pref-group b {
+  font-size: 15px;
+  font-weight: 500;
+}
+.live .pref-group small {
+  font-size: 13px;
+  color: #c1c6ce;
+  line-height: 1.5;
+  margin-top: 4px;
+}
+.live .pref-group .plain {
+  flex: none;
+  align-self: center;
+  text-decoration: none;
+}
+.live .pref-group .plain:hover {
+  text-decoration: underline;
+}
+@media (min-width: 820px) {
+  .live .pref-group {
+    display: grid;
+    grid-template-columns: minmax(140px, 24%) 1fr;
+    align-items: start;
+    padding: 12px 0;
+  }
+  .live .pref-group h2 {
+    grid-row: span 2;
+    padding-top: 10px;
+  }
+  .live .pref-group > div {
+    grid-column: 2;
+    padding: 10px 0;
+  }
+  .live .pref-group > div + div {
+    border-top: 1px solid #ffffff10;
+  }
+}
+.live .transfer-hero {
+  text-align: center;
+  margin: 6px 0;
+}
+.live .transfer-hero strong {
+  display: block;
+  font-size: clamp(28px, 4vw, 39px);
+  font-weight: 600;
+  letter-spacing: -0.045em;
+  line-height: 1.4;
+}
+.live .transfer-review {
+  margin: 0;
+}
+.live .transfer-review > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid #fff2;
+  gap: 16px;
+  padding: 14px 0;
+  font-size: 14px;
+}
+.live .transfer-review dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.live .transfer-review dt {
+  flex: none;
+  color: #c5c9d1;
+}
+.live .transfer-review .friendly-address {
+  justify-content: flex-end;
+}
+.live .transfer-review .mono-action {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  max-width: 100%;
+}
+.live .sheet .schedule-note {
+  border-left: 2px solid #8cdcc9;
+  padding-left: 12px;
+  font-size: 14px;
+  text-wrap: pretty;
+}
+.live .sheet .funding-note {
+  color: #ffe1b0;
+}
+@container (max-width:770px) {
+  .live .recent-heading,
+  .live .recent-entry {
+    grid-template-columns: 34px 1fr minmax(100px, 32%);
+    gap: 4px 10px;
+  }
+  .live .recent-heading span:nth-child(2),
+  .live .recent-heading span:last-child {
+    display: none;
+  }
+  .live .recent .tx-link {
+    grid-column: 2 / -1;
+    justify-self: start;
+    font-size: 12px;
+  }
+  .live .recent .tx-link::before {
+    content: "Transaction hash · ";
+    color: #c6c9ce;
+  }
+}
+@container (max-width:500px) {
+  .live .overview .balance-summary {
+    padding: 24px 12px;
+    gap: 5%;
+  }
+  .live .amount-controls {
+    gap: 4px;
+    flex-direction: column;
+    align-items: start;
+  }
+  .live .balance-legend {
+    gap: 10px;
+  }
+  .live .overview .balance-ring .equivalent {
+    font-size: 10px;
+  }
+  .live .overview .balance-legend .equivalent {
+    font-size: 11px;
+  }
+  .live .currency-select {
+    padding: 4px 7px;
+  }
+}
+@media (max-width: 670px) {
+  .live .activity-row {
+    grid-template-columns: 1fr auto;
+  }
+  .live .activity-row .tx-link {
+    grid-column: 1/-1;
+    justify-self: start;
+  }
+  .live .pref-group .plain {
+    max-width: 110px;
+    text-align: right;
+    font-size: 13px;
+  }
+  .live .pref-group > div {
+    gap: 9px;
+  }
+  .live .pref-group small {
+    font-size: 12px;
   }
 }

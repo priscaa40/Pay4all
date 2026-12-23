@@ -8,6 +8,7 @@ import {
   advance,
   divide,
   normalizeRules,
+  normalizeReserves,
   type Business,
   type Attempt,
 } from "./business.js";
@@ -17,8 +18,8 @@ import { median } from "./rates.js";
 const wallet = StrKey.encodeContract(Buffer.alloc(32, 1));
 const second = StrKey.encodeContract(Buffer.alloc(32, 2));
 const external = Keypair.random().publicKey();
-const main = { label: "Business wallet", recipient: external, bps: 10000, save: false };
-const reserve = { label: "Reserve", recipient: wallet, bps: 1000, save: true };
+const main = { label: "Receiving address", recipient: external, bps: 10000, save: false };
+const reserve = { reserveId: "1", label: "Reserve", recipient: wallet, bps: 1000, save: true };
 test("Business alone receives everything. No undisclosed destinations", () => {
   assert.deepEqual(normalizeRules(wallet, [main]), [main]);
   assert.throws(() => normalizeRules(wallet, []));
@@ -74,6 +75,7 @@ test("Settlements use the issued split after defaults change, and one hash is re
     customers: [],
     rateKeys: { "1": "test-authority" },
     schedules: [],
+    reserves: [],
     invoices: [
       {
         status: "open",
@@ -92,8 +94,8 @@ test("Settlements use the issued split after defaults change, and one hash is re
     ],
   };
   const a: Attempt = { id: "one", until: 1, change: { kind: "Payment", amount: "100", voidId: "1" } };
-  apply(b, a, "hash");
-  apply(b, a, "hash");
+  apply(b, a, "hash", ["90", "10"]);
+  apply(b, a, "hash", ["90", "10"]);
   assert.equal(b.history.length, 1);
   assert.equal(b.invoices[0].status, "paid");
   assert.equal(b.invoices[0].amount, "100");
@@ -110,7 +112,9 @@ test("Price conversion fails closed for stale, duplicate or outlying readings", 
 });
 test("Monthly schedules respect short months and skip missed dates", () => {
   const first = Date.UTC(2026, 0, 31, 12) / 1000;
-  assert.equal(advance(first, "monthly", first), Date.UTC(2026, 1, 28, 12) / 1000);
+  const february = advance(first, "monthly", first);
+  assert.equal(february, Date.UTC(2026, 1, 28, 12) / 1000);
+  assert.equal(advance(february, "monthly", february, 31), Date.UTC(2026, 2, 31, 12) / 1000);
   assert.equal(advance(first, "daily", first + 2 * 86400), first + 3 * 86400);
 });
 test("Customers can be saved before invoicing and selected by stable ID", () => {
@@ -124,9 +128,23 @@ test("Customers can be saved before invoicing and selected by stable ID", () => 
   assert.throws(() => addCustomer(directory, { name: "Ari", email: "bad" }), /email/);
   assert.equal(directory.customers.length, 2);
 });
-test("Another Pay4All contract can be a recipient but cannot appear twice", () => {
+test("Another Payllar contract can be a recipient but cannot appear twice", () => {
   const other = { label: "Recipient", recipient: second, bps: 1000, save: false };
   const business = { ...main, bps: 8000 };
   assert.deepEqual(normalizeRules(wallet, [business, reserve, other]), [business, reserve, other]);
   assert.throws(() => normalizeRules(wallet, [business, other, other]), /different/);
+});
+
+test("Named reserves can share the contract but retain unique identities and valid savings policies", () => {
+  const r = { id: "1", name: "Stock", target: "50000", date: "2027-02-28", mode: "refill" as const };
+  const b = { ...r, id: "2", name: "Equipment" };
+  assert.deepEqual(normalizeReserves([r, b], [r]), [r, b]);
+  assert.throws(() => normalizeReserves([b], [r]));
+  assert.throws(() => normalizeReserves([r, { ...b, name: "stock" }], []));
+  assert.throws(() => normalizeReserves([{ ...b, target: "0" }], []));
+  assert.throws(() => normalizeReserves([{ ...b, date: "2027-02-31" }], []));
+  assert.equal(
+    normalizeRules(wallet, [{ ...main, bps: 8000 }, reserve, { ...reserve, reserveId: "2" }]).length,
+    3,
+  );
 });
