@@ -17,6 +17,7 @@ import { beginPasskey, finishPasskey, signIn, signOut, signedInWorkspace } from 
 import { state } from "./request-state.js";
 import {
   apply,
+  addCustomer,
   need,
   ownerAction,
   prepareOwner,
@@ -128,7 +129,7 @@ function session(req: Request) {
   return s;
 }
 function business(req: Request) {
-  const b = session(req).business;
+  const b = session(req).ledger;
   need(b, "Set up a wallet first.");
   return b;
 }
@@ -136,7 +137,7 @@ function summary(s: Workspace) {
   return {
     businessName: s.businessName,
     credentialIdHex: s.passkey?.credentialIdHex,
-    setupComplete: !!s.business?.rules.length,
+    setupComplete: !!s.ledger?.rules.length,
   };
 }
 api("get", "health", () => ({ ok: true, network: "Stellar Testnet", mode: "testnet", writeEnabled: true }));
@@ -170,14 +171,14 @@ function recoverable(req: Request) {
   const fresh = session(req),
     previous = findCredential(String(req.body.credential));
   need(
-    !fresh.business &&
+    !fresh.ledger &&
       fresh.passkey &&
       previous &&
-      previous.session.business?.backup &&
-      previous.session.business.contract === req.body.contract,
+      previous.session.ledger?.backup &&
+      previous.session.ledger.contract === req.body.contract,
     "Create a new passkey first and choose the current recovery file for this business.",
   );
-  return { fresh, previous, key: publicKey(fresh.passkey), contract: previous.session.business.contract };
+  return { fresh, previous, key: publicKey(fresh.passkey), contract: previous.session.ledger.contract };
 }
 api("post", "recovery/message", async (req) => {
   const { fresh, key, contract } = recoverable(req);
@@ -209,8 +210,8 @@ api("post", "recovery/finish", async (req, res) => {
   const { hash } = await broadcast(decode(fresh.recoveryTx.tx));
   const s = previous.session;
   s.passkey = fresh.passkey;
-  s.business!.backup = false;
-  s.business!.history.unshift({ id: uid(), kind: "Recover", at: new Date().toISOString(), hash });
+  s.ledger!.backup = false;
+  s.ledger!.history.unshift({ id: uid(), kind: "Recover", at: new Date().toISOString(), hash });
   fresh.passkey = null;
   delete fresh.recoveryTx;
   setCookie(res, signIn(cookie(req), previous.id));
@@ -219,19 +220,21 @@ api("post", "recovery/finish", async (req, res) => {
 });
 api("post", "setup", async (req) => {
   const s = session(req);
-  if (!s.business) {
+  if (!s.ledger) {
     const { contract, hash } = await deploy(publicKey(s.passkey!), origin(req), manifest.wasmHash);
-    s.business = {
+    s.ledger = {
       contract,
       rules: [],
       invoices: [],
       schedules: [],
+      customers: [],
+      rateKeys: {},
       pending: {},
       history: [{ id: uid(), kind: "Created", hash, at: new Date().toISOString() }],
     };
     persistSessions();
   }
-  return { contract: s.business.contract };
+  return { contract: s.ledger.contract };
 });
 function checkout(req: Request) {
   const key = String(req.params.token);
@@ -239,7 +242,7 @@ function checkout(req: Request) {
   initWorkspaces();
   const ref = state().checkoutIndex.get(key);
   const s = ref && state().sessions.get(ref.sessionId);
-  const b = s?.business;
+  const b = s?.ledger;
   const inv = b?.invoices.find((i) => i.token === key);
   need(s && b && inv, "This link is unavailable. Ask for a new invoice.");
   return { b, inv, s };
@@ -262,7 +265,7 @@ function store(b: Business, a: Attempt) {
   return { id: a.id, challenge: a.challenge, tx: a.signer === "external" ? a.tx : undefined };
 }
 function finish(s: Workspace, a: Attempt, result: { hash: string; result: any }) {
-  const b = s.business!;
+  const b = s.ledger!;
   if (a.change.kind === "Payment")
     need(String(result.result) === a.change.amount, "The network did not confirm settlement.");
   if (a.nonce) need(String(result.result) === String(BigInt(a.nonce) + 1n), "Check the approval status.");
@@ -277,7 +280,7 @@ function finish(s: Workspace, a: Attempt, result: { hash: string; result: any })
   return { hash: result.hash };
 }
 async function submit(s: Workspace, body: any, token?: string) {
-  const b = s.business;
+  const b = s.ledger;
   need(b, "Finish wallet setup first.");
   const previous = b.history.find((r) => r.id === body.id);
   if (previous && (!token || b.invoices.some((i) => i.id === previous.invoice && i.token === token)))
@@ -297,12 +300,15 @@ async function submit(s: Workspace, body: any, token?: string) {
   } else need(tx.signatures.length, "This transaction needs a new approval.");
   return finish(s, a, await broadcast(tx));
 }
-api("post", "quote", async (req) => {
-  const b = business(req);
-  // Keep the reviewed quote across instances. Checkout checks market conditions again.
-  b.lastQuote = await quote(String(req.body.currency), String(req.body.local));
+api("post", "customers", (req) => {
+  const customer = addCustomer(business(req), req.body);
   persistSessions();
-  return b.lastQuote;
+  return customer;
+});
+api("post", "quote", async (req) => {
+  business(req);
+  const { amount, price, local, currency } = await quote(String(req.body.currency), String(req.body.local));
+  return { amount, price, local, currency };
 });
 const addresses: string[] = JSON.parse(readFileSync("deployments/recipients.json", "utf8"));
 api("post", "example", async (req) => {
@@ -364,14 +370,16 @@ api("post", "deposit", async (req) => {
 api("post", "checkout/:token/prepare", async (req) => {
   const { b, inv } = checkout(req);
   need(["external", "test"].includes(req.body.source), "Select a wallet.");
-  return store(b, await preparePayment(b, req.body, inv));
+  const a = await preparePayment(b, req.body, inv);
+  if (a.preview?.shortfall) return { preview: a.preview };
+  return { ...store(b, a), preview: a.preview, until: a.until };
 });
 api("post", "checkout/:token/submit", (req) => {
   const { s, inv } = checkout(req);
   return submit(s, req.body, inv.token);
 });
 async function sync(s: Workspace, token?: string) {
-  const b = s.business;
+  const b = s.ledger;
   if (!b) return;
   const pending = Object.values(b.pending).filter((a) => a.tx && (!token || a.token === token));
   for (const a of pending.slice(0, 8)) {
@@ -399,10 +407,14 @@ api("get", "checkout/:token", async (req) => {
   const entry = b.history.find(
     (r) => r.kind === "Payment" && r.invoice === inv.id && (!inv.reusable || r.id === req.query.receipt),
   );
+  const fresh =
+    inv.quote && !entry && inv.status === "open" && !pending
+      ? await quote(inv.quote.currency, inv.quote.local)
+      : undefined;
   return {
     name: s.businessName,
     quote: inv.quote,
-    amount: inv.amount,
+    amount: entry?.amount ?? fresh?.amount ?? inv.amount,
     note: inv.note,
     title: inv.reusable ? inv.customer : "Invoice",
     id: inv.id,
@@ -422,9 +434,9 @@ api("get", "state", async (req, res) => {
     res.status(401).json({ error: "Please sign in." });
     return;
   }
-  const b = s.business;
+  const b = s.ledger;
   if (!b) return { name: s.businessName };
-  const { pending, lastQuote, ...details } = b;
+  const { pending, rateKeys, ...details } = b;
   const values = await balances(b.contract);
   if (b.rules.length && b.rules[0].recipient !== b.contract)
     values.business = String(await read(token, "balance", scAddress(b.rules[0].recipient)));

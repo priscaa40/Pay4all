@@ -1,3 +1,4 @@
+import { settlement } from "../server/settlement.js";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { Contract } from "@stellar/stellar-sdk";
 import {
@@ -60,6 +61,7 @@ const pay = router.call(
   scAddress(payer.publicKey()),
   buildMuxedContractAddress(contract, 1).scVal,
   scU64(0),
+  settlement(contract, "1", payer.publicKey(), "100000000", 0),
 );
 console.log("Confirmed payment", await execute(pay, payer));
 await assert.rejects(() => execute(pay, payer));
@@ -71,3 +73,27 @@ await owner(action("Save", scI128(10000000)));
 await owner(action("Send", scAddress(payer.publicKey()), scI128(10000000)));
 assert.equal((await balances(contract)).reserve, "10000000");
 console.log("Confirmed balances and approvals");
+
+const { rateAuthority, minorUnits } = await import("../server/settlement.js");
+const { quote } = await import("../server/rates.js");
+const { walletBalance, checkRecipient } = await import("../server/network.js");
+await checkRecipient(contract);
+const signer = rateAuthority();
+const terms = { currency: "USD", local: "500", secret: signer.secret };
+await owner(issue("2", minorUnits(terms.local), rules, false, terms.currency, signer.publicKey));
+const q = await quote("USD", "500");
+const deadline = Math.floor(Date.now() / 1000) + 150;
+const pricedPayment = (until: number, secret: string) =>
+  router.call(
+    "pay",
+    scAddress(payer.publicKey()),
+    buildMuxedContractAddress(contract, 2).scVal,
+    scU64(0),
+    settlement(contract, "2", payer.publicKey(), q.amount, until, { ...terms, secret }),
+  );
+console.log("Testnet payer funds", await walletBalance(payer.publicKey()));
+await assert.rejects(() => execute(pricedPayment(deadline - 300, signer.secret), payer));
+await assert.rejects(() => execute(pricedPayment(deadline, rateAuthority().secret), payer));
+const paid = await execute(pricedPayment(deadline, signer.secret), payer);
+assert.equal(String(paid.result), q.amount);
+console.log("Verified USD 500 on Testnet", paid.hash, q.amount);

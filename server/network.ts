@@ -13,6 +13,7 @@ import {
   scValToNative,
   xdr,
 } from "@stellar/stellar-sdk";
+import { readFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
 import { fundWithFriendbot, scAddress, scBool, scBytes, scI128, scSymbol, scU32, scU64 } from "./stellar.js";
@@ -69,6 +70,18 @@ export function proof(data: { clientDataJSON: string; authenticatorData: string;
   });
 }
 export class InputError extends Error {}
+export async function checkRecipient(address: string) {
+  if (StrKey.isValidEd25519PublicKey(address)) return checkAccount(address);
+  if (!StrKey.isValidContract(address))
+    throw new InputError("Enter a Stellar account (G…) or a Pay4All wallet (C…).");
+  const expected = JSON.parse(readFileSync("deployments/business.json", "utf8")).wasmHash;
+  const code = await node.getContractWasmByContractId(address).catch(() => null);
+  if (!code || sha(code).toString("hex") !== expected)
+    throw new InputError(
+      "This address isn’t a supported Pay4All wallet on Testnet. Check the recipient’s address.",
+    );
+  await balances(address);
+}
 export async function checkAccount(address: string) {
   if (!StrKey.isValidEd25519PublicKey(address))
     throw new InputError("Enter a valid Stellar public address starting with G.");
@@ -200,14 +213,22 @@ export const rulesXdr = (rules: Rule[]) =>
   vector(
     ...rules.map((r) => record({ dest: scAddress(r.recipient), share: scU32(r.bps), save: scBool(r.save) })),
   );
-export function issue(id: string, amount: string, rules: Rule[], reusable: boolean, expires = 0) {
+export function issue(
+  id: string,
+  amount: string,
+  rules: Rule[],
+  reusable: boolean,
+  denomination = "XLM",
+  rateKey: Buffer = Buffer.alloc(32),
+) {
   return action(
     "Issue",
     scU64(id),
     record({
       amount: scI128(amount),
       closed: scBool(false),
-      expires: scU64(expires),
+      denomination: scSymbol(denomination),
+      rate_key: scBytes(rateKey),
       rules: rulesXdr(rules),
       reusable: scBool(reusable),
     }),
@@ -219,4 +240,39 @@ export async function confirmed(tx: Transaction) {
   return got.status === "SUCCESS"
     ? { hash, result: got.returnValue ? scValToNative(got.returnValue) : null }
     : null;
+}
+
+// Read both total and spendable native balance, including the ledger reserve.
+export async function walletBalance(address: string) {
+  const result = await fetch("https://horizon-testnet.stellar.org/accounts/" + address, {
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!result.ok) throw new InputError("Couldn’t read this wallet’s Testnet balance. Try again.");
+  const account = await result.json();
+  const native = account.balances.find((v: { asset_type: string }) => v.asset_type === "native");
+  const stroops = (n: string) => BigInt(n.replace(".", ""));
+  const total = stroops(native.balance);
+  const ledgers = await fetch("https://horizon-testnet.stellar.org/ledgers?order=desc&limit=1", {
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!ledgers.ok) throw new InputError("The Testnet minimum balance is unavailable. Please try again.");
+  const base = BigInt((await ledgers.json())._embedded.records[0].base_reserve_in_stroops);
+  const minimum = base * BigInt(2 + account.subentry_count + account.num_sponsoring - account.num_sponsored);
+  return { balance: String(total), available: String(total - minimum - stroops(native.selling_liabilities)) };
+}
+
+// The faucet only funds new accounts. Credit the service's own Testnet
+// checkout wallet with an actual XLM transfer, never a caller-supplied address.
+export async function fundCheckout(payer: Keypair) {
+  const source = Keypair.random();
+  await fundWithFriendbot(source.publicKey());
+  const account = await node.getAccount(source.publicKey());
+  const tx = new TransactionBuilder(account, { fee: "1000", networkPassphrase: network })
+    .addOperation(
+      Operation.payment({ destination: payer.publicKey(), asset: Asset.native(), amount: "9998" }),
+    )
+    .setTimeout(90)
+    .build();
+  tx.sign(source);
+  return broadcast(tx);
 }

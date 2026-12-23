@@ -1,3 +1,4 @@
+import { Address, Busy, Steps } from "./Controls";
 import { useState } from "react";
 import { readTestnetWallet } from "./wallet";
 import { type Rule, type State, short, post, reason, fmt } from "./payments";
@@ -12,7 +13,15 @@ export const colors = [
   "#d9faaf",
   "#ffcfdd",
 ];
-export function Distribution({ rules, amount }: { rules: Rule[]; amount?: string }) {
+export function Distribution({
+  rules,
+  amount,
+  addresses = false,
+}: {
+  rules: Rule[];
+  amount?: string;
+  addresses?: boolean;
+}) {
   const total = BigInt(amount || 0);
   const shares = rules.map((r) => (total * BigInt(r.bps)) / 10000n);
   if (shares.length) shares[0] += total - shares.reduce((sum, share) => sum + share, 0n);
@@ -27,10 +36,15 @@ export function Distribution({ rules, amount }: { rules: Rule[]; amount?: string
         <div className="line" key={i}>
           <span>
             <i className="dot" style={{ background: colors[i] }} />
-            {r.label}
+            {i === 0 ? "Business wallet" : r.label}
+            {addresses && !r.save && <Address value={r.recipient} />}
           </span>
           <span>
-            {amount ? <small>{fmt(shares[i])}</small> : !r.save && <small>{short(r.recipient)}</small>}{" "}
+            {amount ? (
+              <small>{fmt(shares[i])}</small>
+            ) : (
+              !addresses && !r.save && <small>{short(r.recipient)}</small>
+            )}{" "}
             <b>{r.bps / 100}%</b>
           </span>
         </div>
@@ -52,8 +66,9 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
   );
   const [name, setName] = useState(data.name);
   const [rows, setRows] = useState<Rule[]>(
-    data.rules?.length ? data.rules : [{ recipient: "", label: "Business", save: false, bps: 10000 }],
+    data.rules?.length ? data.rules : [{ recipient: "", label: "Business wallet", save: false, bps: 10000 }],
   );
+  const [hiddenRecipients, hideRecipients] = useState<Rule[]>([]);
   const [examples, setExamples] = useState<string[]>(data.examplesInUse || []);
   const [pending, setPending] = useState("");
   const [error, setError] = useState("");
@@ -89,7 +104,7 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
       for (const [i, r] of rules.entries()) {
         if (!r.label.trim() || !(r.bps > 0)) throw Error("Add a name and a percentage for each destination.");
         if (!r.save && (i > 0 || own)) {
-          if (!/^G[A-Z2-7]{55}$/.test(r.recipient))
+          if (!(i ? /^[GC][A-Z2-7]{55}$/ : /^G[A-Z2-7]{55}$/).test(r.recipient))
             throw Error("Enter a Stellar receiving address for " + r.label + ".");
           if (addresses.has(r.recipient)) throw Error("Use a different address for each destination.");
           addresses.add(r.recipient);
@@ -106,7 +121,34 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
       setPending("");
     }
   }
+  const hasReserve = rows.some((r) => r.save);
+  const hasRecipients = rows.some((r, i) => i > 0 && !r.save);
+  async function chooseManaged() {
+    setError("");
+    try {
+      if (!contract) {
+        setPending("Creating your Pay4All wallet…");
+        setContract((await post("setup")).contract);
+      }
+      setOwn(false);
+    } catch (e) {
+      setError(reason(e));
+    } finally {
+      setPending("");
+    }
+  }
   const locked = !!pending || !!busy;
+  function toggleRecipients() {
+    if (hasRecipients) {
+      hideRecipients(rows.filter((r, i) => i > 0 && !r.save));
+      setRows(rows.filter((r, i) => i === 0 || r.save));
+    } else if (hiddenRecipients.length) {
+      if (rows.length + hiddenRecipients.length > 8)
+        return setError("A split can have up to eight destinations.");
+      setRows([...rows, ...hiddenRecipients]);
+      hideRecipients([]);
+    } else add(false);
+  }
   function add(save: boolean) {
     setRows([
       ...rows,
@@ -115,26 +157,23 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
   }
   return (
     <section className="glass sheet setup-sheet">
-      <div className="eyebrow">{cancel ? "Wallets & splits" : name + " · Setup"}</div>
-      <h1>{review ? "Review your split" : own === null ? "Receiving address" : "Payment split"}</h1>
+      <Busy message={pending} />
+      <div className="eyebrow">{cancel ? "Wallet" : name + " · Setup"}</div>
+      <Steps step={review ? 2 : own === null ? 0 : 1} labels={["Wallet", "Split", "Review"]} />
+      <h1>
+        {review ? "Review your split" : own === null ? "Receiving address" : "How should payments be split?"}
+      </h1>
       {review ? (
         <>
-          <Distribution rules={rules} />
-          {rules
-            .filter((r) => !r.save)
-            .map((r, i) => (
-              <div key={i}>
-                <small>{r.label}</small>
-                <code>{r.recipient}</code>
-              </div>
-            ))}
-          <p>Changes apply to new invoices. Existing invoices keep their original split.</p>
+          <p>Each customer payment will be divided this way.</p>
+          <Distribution rules={rules} addresses />
+          {cancel && <p>Changes apply to new invoices and payment links.</p>}
           <div className="btn-row">
             <button disabled={locked} className="btn ghost" onClick={() => setReview(false)}>
               Edit
             </button>
             <button disabled={locked} className="btn primary" onClick={() => save(rules, name)}>
-              {cancel ? "Save changes" : "Finish setup"}
+              Authorize with passkey
             </button>
           </div>
         </>
@@ -143,7 +182,7 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
           {own === null ? (
             <>
               <p>Choose how you’ll receive payments on Stellar Testnet.</p>
-              <button className="choice" onClick={() => setOwn(false)}>
+              <button className="choice" disabled={locked} onClick={chooseManaged}>
                 <IconFace />
                 <span>
                   <b>Create a Pay4All wallet</b>
@@ -157,6 +196,7 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
                   setRows((rows) =>
                     rows.map((r, i) => (i && examples.includes(r.recipient) ? { ...r, recipient: "" } : r)),
                   );
+                  hideRecipients([]);
                   setOwn(true);
                 }}
               >
@@ -195,8 +235,9 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
                   <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
                 </label>
               )}
+              <p>Your business wallet receives what’s left after each split.</p>
               <div className="line">
-                <b>Business · {main / 100}%</b>
+                <b>Business wallet · {main / 100}%</b>
                 <button
                   className="plain"
                   disabled={locked}
@@ -224,24 +265,72 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
                   </button>
                 </>
               ) : (
-                <p>Pay4All wallet · Approved with your passkey</p>
+                <div className="line">
+                  <small>Pay4All wallet</small>
+                  <Address value={contract} />
+                </div>
               )}
-              {rows.slice(1).map((r, j) => {
-                const i = j + 1;
+              <div className="split-choice">
+                <span>
+                  <b>Set aside money in Reserve</b>
+                  <small>Keep a percentage of each payment for later.</small>
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Set aside money in Reserve"
+                  className="switch"
+                  aria-checked={hasReserve}
+                  disabled={locked || (!hasReserve && rows.length >= 8)}
+                  onClick={() => (hasReserve ? setRows(rows.filter((r) => !r.save)) : add(true))}
+                />
+              </div>
+              {hasReserve && (
+                <label className="line share-input">
+                  Reserve share (%)
+                  <input
+                    aria-label="Reserve percentage"
+                    type="number"
+                    min="0.01"
+                    max="99.99"
+                    step="0.01"
+                    value={rows.find((r) => r.save)!.bps / 100 || ""}
+                    onChange={(e) =>
+                      patch(
+                        rows.findIndex((r) => r.save),
+                        { bps: Math.round(Number(e.target.value) * 100) },
+                      )
+                    }
+                  />
+                </label>
+              )}
+              <div className="split-choice">
+                <span>
+                  <b>Pay another recipient</b>
+                  <small>Send a share directly to another wallet.</small>
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Pay another recipient"
+                  className="switch"
+                  aria-checked={hasRecipients}
+                  disabled={locked || (!hasRecipients && rows.length >= 8)}
+                  onClick={toggleRecipients}
+                />
+              </div>
+              {rows.map((r, i) => {
+                if (!i || r.save) return null;
                 return (
                   <div className="rule" key={i}>
                     <div className="line">
-                      {r.save ? (
-                        <b>Reserve</b>
-                      ) : (
-                        <input
-                          aria-label="Recipient name"
-                          placeholder="Name, e.g. Tax"
-                          maxLength={32}
-                          value={r.label}
-                          onChange={(e) => patch(i, { label: e.target.value })}
-                        />
-                      )}
+                      <input
+                        aria-label="Recipient name"
+                        placeholder="Name, e.g. Tax"
+                        maxLength={32}
+                        value={r.label}
+                        onChange={(e) => patch(i, { label: e.target.value })}
+                      />
                       <label className="percent">
                         <input
                           type="number"
@@ -262,64 +351,53 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
                         ×
                       </button>
                     </div>
-                    {r.save ? (
-                      <small>Choose how much of each payment to set aside.</small>
-                    ) : (
-                      <>
-                        <input
-                          aria-label="Recipient address"
-                          placeholder="Receiving address · G…"
-                          value={r.recipient}
-                          onChange={(e) => patch(i, { recipient: e.target.value })}
-                        />
-                        {examples.includes(r.recipient) && (
-                          <small>Testnet recipient · You don’t control this address.</small>
-                        )}
-                        {!own && i <= 4 && (
-                          <button
-                            className="plain"
-                            disabled={locked}
-                            onClick={async () => {
-                              try {
-                                setPending("Checking Testnet…");
-                                const result = await post("example", { index: i });
-                                setExamples((old) => [...old, result.address]);
-                                patch(i, { recipient: result.address, label: r.label || "Recipient " + i });
-                              } catch (e) {
-                                setError(reason(e));
-                              } finally {
-                                setPending("");
-                              }
-                            }}
-                          >
-                            Use a Testnet recipient
-                          </button>
-                        )}
-                      </>
+                    <input
+                      aria-label="Recipient address"
+                      placeholder="Receiving address · G… or C…"
+                      value={r.recipient}
+                      onChange={(e) => patch(i, { recipient: e.target.value })}
+                    />
+                    {examples.includes(r.recipient) && (
+                      <small>Testnet recipient · You don’t control this address.</small>
+                    )}
+                    {!own && rows.slice(1, i + 1).filter((row) => !row.save).length <= 4 && (
+                      <button
+                        className="plain"
+                        disabled={locked}
+                        onClick={async () => {
+                          try {
+                            setPending("Checking Testnet…");
+                            const result = await post("example", {
+                              index: rows.slice(1, i + 1).filter((row) => !row.save).length,
+                            });
+                            setExamples((old) => [...old, result.address]);
+                            patch(i, { recipient: result.address, label: r.label || "Recipient " + i });
+                          } catch (e) {
+                            setError(reason(e));
+                          } finally {
+                            setPending("");
+                          }
+                        }}
+                      >
+                        Use a Testnet recipient
+                      </button>
                     )}
                   </div>
                 );
               })}
-              {rows.length < 8 && (
-                <div className="btn-row">
-                  <button className="btn" onClick={() => add(false)}>
-                    + Add recipient
-                  </button>
-                  {!rows.some((r) => r.save) && (
-                    <button className="btn" onClick={() => add(true)}>
-                      + Add to Reserve
-                    </button>
-                  )}
-                </div>
+              {hasRecipients && rows.length < 8 && (
+                <button className="plain" disabled={locked} onClick={() => add(false)}>
+                  + Add recipient
+                </button>
               )}
               <button className="btn primary" disabled={locked} onClick={next}>
-                Review split
+                Proceed
               </button>
             </>
           )}
         </>
       )}
-      {pending && <p role="status">{pending}</p>}
+
       {error && <p role="alert">{error}</p>}
       {cancel && (
         <button className="plain" disabled={locked} onClick={cancel}>

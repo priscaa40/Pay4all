@@ -61,12 +61,12 @@ export async function quote(currency: string, local: string) {
   )
     throw new InputError("Enter a valid currency amount.");
   try {
-    const { points, fx, at } = await prices();
+    const { points, fx } = await prices();
     const price = median(points, Math.floor(Date.now() / 1000)) * fx[currency];
     if (!Number.isFinite(price) || price <= 0) throw Error("Missing rate");
     const n = Math.round((Number(local) * 1e7) / price);
     if (!Number.isSafeInteger(n) || n <= 0) throw new InputError("Enter a smaller amount.");
-    return { currency, local, price, expires: at + 900, amount: String(n), points };
+    return { currency, local, price, amount: String(n) };
   } catch (e) {
     if (e instanceof InputError) throw e;
     throw new InputError("A fresh rate is unavailable. Try again or choose XLM.");
