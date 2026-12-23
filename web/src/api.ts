@@ -71,10 +71,10 @@ export async function useDevicePasskey(input: PasskeyAction, prepared?: SignInOp
     const name = error instanceof Error ? error.name : "";
     if (name === "AbortError" || name === "NotAllowedError") {
       if (input.action === "signin") {
-        throw new Error("No passkey was selected. Choose the device or password manager where you saved it. New here? Create a workspace first.");
+        throw new Error("No passkey was selected. If no prompt appeared, try another browser, such as Chrome.");
       }
       if (input.action === "register") {
-        throw new Error("Your passkey wasn’t saved. Try again and choose where to save it, or select another device.");
+        throw new Error("Passkey setup didn’t finish. If no prompt appeared, try another browser, such as Chrome.");
       }
       throw new Error("The action wasn’t approved. Use the passkey for this workspace to try again.");
     }
