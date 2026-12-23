@@ -13,6 +13,15 @@ function merchantHeaders(input?: HeadersInit) {
   return headers;
 }
 
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
 export async function api(path: string, options: RequestInit = {}) {
   const headers = merchantHeaders(options.headers);
   if (options.body && !headers.has("Content-Type")) {
@@ -24,7 +33,8 @@ export async function api(path: string, options: RequestInit = {}) {
     clearWorkspace();
     location.replace("/");
   }
-  if (!response.ok) throw new Error(data.error || "Something went wrong. Please try again.");
+  if (!response.ok)
+    throw new ApiError(data.error || "Something went wrong. Please try again.", response.status);
   return data;
 }
 

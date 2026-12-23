@@ -2,7 +2,9 @@ import { startAuthentication } from "@simplewebauthn/browser";
 import { api } from "./api";
 import { readTestnetWallet } from "./wallet";
 export type Rule = { label: string; recipient: string; bps: number; save: boolean };
+export type Customer = { id: string; name: string; email: string; phone: string };
 export type Inv = {
+  customerId?: string;
   id: string;
   customer: string;
   amount: string;
@@ -14,7 +16,7 @@ export type Inv = {
   created: string;
   rules: Rule[];
   hash: string;
-  quote?: { currency: string; local: string; expires: number };
+  quote?: { currency: string; local: string };
 };
 export type Schedule = {
   id: string;
@@ -46,6 +48,7 @@ export type State = {
   rules: Rule[];
   history: Entry[];
   schedules: Schedule[];
+  customers: Customer[];
   invoices: Inv[];
   backup?: boolean;
   funded?: boolean;
@@ -80,16 +83,16 @@ export async function approve(input: unknown, phase: (s: string) => void) {
   });
   phase("Verifying with Stellar Testnet…");
   await post("approve", { id: request.id, response: credential.response });
-  phase("Waiting for confirmation…");
+  phase("Confirming on Stellar…");
   return post("submit", { id: request.id });
 }
-export async function walletTx(path: string, phase: (s: string) => void, amount?: string, expected?: string) {
+export async function deposit(phase: (s: string) => void, amount: string, expected: string) {
   const ext = await import("@stellar/varial-sdk");
   phase("Connect your Testnet wallet…");
   const wallet = await readTestnetWallet(ext);
   if (expected && expected !== wallet.address)
     throw Error("Select your saved Business account and try again.");
-  const { id, tx } = await post(path ? path + "prepare" : "deposit", {
+  const { id, tx } = await post("deposit", {
     ...wallet,
     source: "external",
     amount,
@@ -98,8 +101,7 @@ export async function walletTx(path: string, phase: (s: string) => void, amount?
   const result = await ext.signTransaction(tx, wallet);
   if (result.error || !result.signedTxXdr) throw Error("Your wallet didn’t sign the transaction.");
   await readTestnetWallet(ext, wallet.address);
-  phase("Waiting for confirmation…");
-  if (path) history.replaceState({}, "", "?receipt=" + id);
-  const sent = await post(path + "submit", { id, signed: result.signedTxXdr });
+  phase("Confirming on Stellar…");
+  const sent = await post("submit", { id, signed: result.signedTxXdr });
   return { ...sent, id };
 }

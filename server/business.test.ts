@@ -1,14 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Keypair, StrKey } from "@stellar/stellar-sdk";
-import { amount, apply, advance, divide, normalizeRules, type Business, type Attempt } from "./business.js";
+import {
+  addCustomer,
+  amount,
+  apply,
+  advance,
+  divide,
+  normalizeRules,
+  type Business,
+  type Attempt,
+} from "./business.js";
 import { action, challenge } from "./network.js";
 import { scI128 } from "./stellar.js";
 import { median } from "./rates.js";
 const wallet = StrKey.encodeContract(Buffer.alloc(32, 1));
 const second = StrKey.encodeContract(Buffer.alloc(32, 2));
 const external = Keypair.random().publicKey();
-const main = { label: "Business", recipient: external, bps: 10000, save: false };
+const main = { label: "Business wallet", recipient: external, bps: 10000, save: false };
 const reserve = { label: "Reserve", recipient: wallet, bps: 1000, save: true };
 test("Business alone receives everything. No undisclosed destinations", () => {
   assert.deepEqual(normalizeRules(wallet, [main]), [main]);
@@ -62,12 +71,15 @@ test("Settlements use the issued split after defaults change, and one hash is re
     rules: [main],
     history: [],
     pending: {},
+    customers: [],
+    rateKeys: { "1": "test-authority" },
     schedules: [],
     invoices: [
       {
         status: "open",
         rules,
-        amount: "100",
+        amount: "87",
+        quote: { currency: "USD", local: "500" },
         id: "1",
         customer: "Ada",
         reusable: false,
@@ -84,6 +96,9 @@ test("Settlements use the issued split after defaults change, and one hash is re
   apply(b, a, "hash");
   assert.equal(b.history.length, 1);
   assert.equal(b.invoices[0].status, "paid");
+  assert.equal(b.invoices[0].amount, "100");
+  assert.deepEqual(b.invoices[0].quote, { currency: "USD", local: "500" });
+  assert.deepEqual(b.rateKeys, {});
   assert.deepEqual(b.history[0].allocations, ["90", "10"]);
 });
 test("Price conversion fails closed for stale, duplicate or outlying readings", () => {
@@ -97,4 +112,21 @@ test("Monthly schedules respect short months and skip missed dates", () => {
   const first = Date.UTC(2026, 0, 31, 12) / 1000;
   assert.equal(advance(first, "monthly", first), Date.UTC(2026, 1, 28, 12) / 1000);
   assert.equal(advance(first, "daily", first + 2 * 86400), first + 3 * 86400);
+});
+test("Customers can be saved before invoicing and selected by stable ID", () => {
+  const directory: Pick<Business, "customers"> = { customers: [] };
+  const first = addCustomer(directory, { name: "  Ada ", email: "ada@example.com", phone: "+234 555 0101" });
+  assert.equal(first.name, "Ada");
+  const second = addCustomer(directory, { name: "Ada", email: "other@example.com" });
+  assert.notEqual(first.id, second.id);
+  assert.throws(() => addCustomer(directory, { name: "Another", email: "ADA@example.com" }), /already saved/);
+  assert.throws(() => addCustomer(directory, { name: "", phone: "123" }), /name/);
+  assert.throws(() => addCustomer(directory, { name: "Ari", email: "bad" }), /email/);
+  assert.equal(directory.customers.length, 2);
+});
+test("Another Pay4All contract can be a recipient but cannot appear twice", () => {
+  const other = { label: "Recipient", recipient: second, bps: 1000, save: false };
+  const business = { ...main, bps: 8000 };
+  assert.deepEqual(normalizeRules(wallet, [business, reserve, other]), [business, reserve, other]);
+  assert.throws(() => normalizeRules(wallet, [business, other, other]), /different/);
 });

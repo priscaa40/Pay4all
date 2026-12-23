@@ -1,4 +1,7 @@
-import { useEffect, useState } from "react";
+import { InvoiceEditor, CustomerForm } from "./InvoiceEditor";
+import { Money } from "./Money";
+import { Address, Busy, Copy, Steps, Hash } from "./Controls";
+import { useEffect, useRef, useState } from "react";
 import { api, downloadCsv } from "./api";
 import { clearWorkspace, loadWorkspace, saveWorkspace } from "./session";
 import { parsePath } from "./routes";
@@ -10,7 +13,7 @@ import { QrCode } from "./QrCode";
 import {
   approve,
   post,
-  walletTx,
+  deposit,
   fmt,
   raw,
   explorer,
@@ -20,23 +23,23 @@ import {
   type Inv,
   type Schedule,
   type Entry,
-  type Rule,
+  type Customer,
 } from "./payments";
 import type { WorkspaceSession } from "./types";
 import "./live.css";
 const views = [
   ["home", "Overview", IconHome],
-  ["invoices", "Invoices", IconInvoice],
+  ["payments", "Payments", IconInvoice],
   ["customers", "Customers", IconCustomers],
-  ["wallets", "Wallets & splits", IconWallet],
+  ["wallet", "Wallet", IconWallet],
   ["reserve", "Reserve", IconRepeat],
 ] as const;
 const labels: Record<string, string> = {
-  Payment: "Received",
+  Payment: "Customer payment",
   Split: "Split updated",
   Issue: "Invoice created",
-  Save: "Added",
-  Deposit: "Added",
+  Save: "Added to Reserve",
+  Deposit: "Added to Reserve",
   Send: "Sent",
   Transfer: "Sent",
   Withdraw: "Transferred",
@@ -55,18 +58,25 @@ const labels: Record<string, string> = {
   Recover: "Recovered",
 };
 const sum = (items: Entry[]) => items.reduce((a, x) => a + BigInt(x.amount || 0), 0n);
-const date = (d: Date) => new Date(d.valueOf() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-function Activity({ items }: { items: Entry[] }) {
+function Activity({ items, invoices = [] }: { items: Entry[]; invoices?: Inv[] }) {
+  const links = new Set(invoices.filter((i) => i.reusable).map((i) => i.id));
+  function label(entry: Entry) {
+    if (entry.invoice && links.has(entry.invoice)) {
+      if (entry.kind === "Issue") return "Payment link created";
+      if (entry.kind === "Void") return "Payment link closed";
+    }
+    return labels[entry.kind] || entry.kind;
+  }
   return (
     <div className="activity">
       {items.length === 0 && <p>Transactions will appear here.</p>}
       {items.map((x) => (
         <a className="line" key={x.hash} href={explorer(x.hash)} target="_blank" rel="noreferrer">
           <span>
-            {labels[x.kind] || x.kind}
+            {label(x)}
             <small>
               {new Date(x.at).toLocaleDateString()}{" "}
-              {x.kind === "Withdraw" ? "· To Business" : x.target ? "· " + short(x.target) : ""}
+              {x.kind === "Withdraw" ? "· To Business wallet" : x.target ? "· " + short(x.target) : ""}
             </small>
           </span>
           <b>{x.amount && fmt(x.amount)} ↗</b>
@@ -87,20 +97,22 @@ function Dashboard() {
     route.name === "app" ? route.view : route.name === "setup" ? "home" : "landing",
   );
   const [data, set] = useState<State>();
+  const requestNumber = useRef(0);
   const [busy, phase] = useState("");
   const [error, fail] = useState("");
-  const [msg, tell] = useState("");
+
   const [menu, popup] = useState(false);
   const [panel, show] = useState("");
   const [selected, pick] = useState("");
   const [customer, client] = useState("");
   const [search, filter] = useState("");
   const [editing, edit] = useState<Schedule>();
-  const [currency, currencySet] = useState("XLM");
-  const [quote, quoteSet] = useState<{ price: number; amount: string; local: string; expires: number }>();
   const [draft, draftInvoice] = useState(false);
-  const [custom, setCustom] = useState<Rule[]>();
-  const [review, confirm] = useState<Record<string, any>>();
+  const [review, confirm] = useState<{ id: string; target: string; amount: string }>();
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    fail("");
+  }, [panel, review]);
   function go(id: string) {
     history.pushState({}, "", id === "landing" ? "/" : "/" + id);
     select(id);
@@ -108,7 +120,7 @@ function Dashboard() {
     filter("");
     popup(false);
     fail("");
-    tell("");
+
     confirm(undefined);
     window.scrollTo(0, 0);
   }
@@ -123,21 +135,30 @@ function Dashboard() {
     return () => window.removeEventListener("popstate", back);
   }, []);
   async function load(sync = false) {
+    const ticket = ++requestNumber.current;
     if (sync) await post("sync");
     const next = await api("/api/state");
-    set(next);
+    if (ticket === requestNumber.current) set(next);
     return next as State;
   }
   useEffect(() => {
-    if (workspace && view !== "landing")
-      void load()
-        .then((d) => {
-          if (d.needsSync) void load(true).catch(() => {});
-        })
-        .catch((e) => fail(reason(e)));
+    if (!workspace || view === "landing") return;
+    let active = true;
+    const initial = load();
+    const ticket = requestNumber.current;
+    void initial
+      .then((d) => {
+        if (active && ticket === requestNumber.current && d.needsSync) void load(true).catch(() => {});
+      })
+      .catch((e) => {
+        if (active && ticket === requestNumber.current) fail(reason(e));
+      });
+    return () => {
+      active = false;
+    };
   }, [workspace, view]);
   useEffect(() => {
-    if (!data?.rules?.length) return;
+    if (!workspace || view === "landing" || !data?.rules?.length) return;
     const refresh = () => {
       if (!document.hidden && !busy) void load().catch(() => {});
     };
@@ -147,20 +168,18 @@ function Dashboard() {
       clearInterval(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [busy, data?.contract, data?.rules?.length]);
+  }, [busy, workspace, view, data?.contract, data?.rules?.length]);
   async function run(work: () => Promise<any>, after?: (d: State) => void) {
     if (busy) return;
     try {
       phase("Preparing…");
       fail("");
-      tell("");
-      const result = await work();
+      await work();
       phase("Checking balances…");
       const updated = await load();
       confirm(undefined);
       show("");
       after?.(updated);
-      if (result?.hash) tell(result.hash);
     } catch (e) {
       fail(reason(e));
     } finally {
@@ -170,12 +189,10 @@ function Dashboard() {
   function action(input: Record<string, unknown>, after?: (d: State) => void) {
     void run(() => approve(input, phase), after);
   }
-  function newInvoice(name = "", link = false) {
-    setCustom(undefined);
-    client(name);
+  function newInvoice(customerId = "", link = false) {
+    client(customerId);
     draftInvoice(link);
-    currencySet("XLM");
-    quoteSet(undefined);
+    fail("");
     show("new");
   }
   function detail(id: string) {
@@ -187,6 +204,8 @@ function Dashboard() {
     show("schedule");
   }
   async function logout() {
+    requestNumber.current++;
+    phase("Signing out…");
     try {
       await post("session/reset");
       clearWorkspace();
@@ -195,6 +214,8 @@ function Dashboard() {
       go("landing");
     } catch (e) {
       fail(reason(e));
+    } finally {
+      phase("");
     }
   }
   if (view === "landing" || !workspace)
@@ -217,31 +238,17 @@ function Dashboard() {
       onClick={() => go(id)}
     >
       <Icon />
-      <span>{id === "wallets" ? "Wallets" : title}</span>
+      <span>{title}</span>
     </button>
   ));
   const info = (
     <>
-      {busy && (
-        <div className="live-note" role="status">
-          {busy}
-        </div>
-      )}
+      <Busy message={busy || (!data && !error ? "Opening your workspace…" : "")} />
       {error && (
         <div className="live-note error" role="alert">
-          {error}{" "}
-          <button className="plain" onClick={() => run(() => post("sync"))}>
-            Refresh
-          </button>
-        </div>
-      )}
-      {msg && (
-        <div className="live-note">
-          <a href={explorer(msg)} target="_blank" rel="noreferrer">
-            Confirmed on Stellar ↗
-          </a>
-          <button className="plain" aria-label="Dismiss" onClick={() => tell("")}>
-            ×
+          {error}
+          <button type="button" className="plain" onClick={() => (data ? fail("") : location.reload())}>
+            {data ? "Dismiss" : "Retry"}
           </button>
         </div>
       )}
@@ -273,14 +280,6 @@ function Dashboard() {
           <div className="account-menu glass">
             {ready && (
               <>
-                <button
-                  onClick={() => {
-                    go("invoices");
-                    show("links");
-                  }}
-                >
-                  Payment links
-                </button>
                 <button onClick={() => go("safety")}>Security</button>
                 <button onClick={() => go("settings")}>Settings</button>
               </>
@@ -307,7 +306,13 @@ function Dashboard() {
   if (!data)
     return frame(
       <div className="sheet setup-sheet glass">
-        {error ? "Workspace unavailable" : "Opening your workspace…"}
+        {error ? (
+          <button className="btn" onClick={() => location.reload()}>
+            Try again
+          </button>
+        ) : (
+          "Opening your workspace…"
+        )}
       </div>,
     );
   const d = data;
@@ -326,82 +331,124 @@ function Dashboard() {
         data={d}
         busy={busy}
         cancel={ready ? () => show("") : undefined}
-        save={(rules, name) => action({ kind: "Split", rules, name }, () => go("home"))}
+        save={(rules, name) =>
+          action({ kind: "Split", rules, name }, () => {
+            if (!ready) go("home");
+          })
+        }
       />,
     );
   const payments = d.history.filter((x) => x.kind === "Payment");
   const invoices = d.invoices.filter((i) => !i.reusable);
-  const customers = Array.from(new Set(invoices.map((i) => i.customer)));
+  const outstanding = invoices.filter((i) => i.status === "open");
   const inv = d.invoices.find((i) => i.id === selected);
   const main = d.rules[0].recipient;
   const smart = main === d.contract;
-  const plans = d.schedules.filter((x) => !x.closed);
-  const find = (s: string) => s.toLowerCase().includes(search.toLowerCase());
-  const title = views.find((x) => x[0] === view)?.[1] || (view === "safety" ? "Security" : "Settings");
-  const invoiceList = (items: Inv[]) => (
-    <div className="compact-list">
-      {!items.length && <p>No invoices here yet.</p>}
+  const plans = d.schedules.filter((x) => !x.closed).sort((a, b) => a.due - b.due);
+  const next = plans.find((s) => !s.paused);
+  const hasReserve = d.rules.some((r) => r.save) || BigInt(d.reserve) > 0n || plans.length > 0;
+  const find = (s: string) => s.toLowerCase().includes(search.trim().toLowerCase());
+  const title =
+    view === "wallet"
+      ? "Business wallet"
+      : views.find((x) => x[0] === view)?.[1] || (view === "safety" ? "Security" : "Settings");
+  const price = (i: Inv) => (i.quote ? i.quote.local + " " + i.quote.currency : fmt(i.amount));
+  const links = panel === "links";
+  const addCustomer = () => {
+    go("customers");
+    show("addCustomer");
+  };
+  function formData(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    return Object.fromEntries(new FormData(e.currentTarget));
+  }
+  function openCustomer(id: string) {
+    client(id);
+    show("customer");
+  }
+  async function createCustomer(
+    fields: Record<string, FormDataEntryValue>,
+    done: (customer: Customer) => void,
+  ) {
+    if (busy) return;
+    phase("Saving customer…");
+    fail("");
+    try {
+      const c = await post("customers", fields);
+      requestNumber.current++;
+      set((old) => old && { ...old, customers: [c, ...old.customers.filter((x) => x.id !== c.id)] });
+      done(c);
+    } catch (e) {
+      fail(reason(e));
+    } finally {
+      phase("");
+    }
+  }
+  const invoiceList = (items: Inv[], empty = "No invoices yet.") => (
+    <div className="records">
+      {items.length === 0 && <p>{empty}</p>}
       {items.map((i) => (
         <button key={i.id} onClick={() => detail(i.id)}>
           <span className="monogram">{i.customer[0]}</span>
           <span>
             {i.customer}
-            <small>{i.note || new Date(i.created).toLocaleDateString()}</small>
-          </span>
-          <span>
-            {fmt(i.amount)}
             <small>
               {i.reusable
-                ? payments.filter((p) => p.invoice === i.id).length + " payments"
-                : i.status === "void"
-                  ? "Cancelled"
-                  : i.status === "paid"
-                    ? "Paid"
-                    : "Pending"}
+                ? "Reusable link"
+                : i.due
+                  ? "Due " + i.due
+                  : new Date(i.created).toLocaleDateString()}
+            </small>
+          </span>
+          <span className="record-value">
+            {price(i)}
+            <small>
+              {i.status === "void"
+                ? "Closed"
+                : i.status === "paid"
+                  ? "Paid"
+                  : i.reusable
+                    ? "Active"
+                    : "Unpaid"}
             </small>
           </span>
         </button>
       ))}
     </div>
   );
-  const close = (
-    <button
-      type="button"
-      className="plain"
-      onClick={() => {
-        show("");
-        confirm(undefined);
-        fail("");
-      }}
-    >
-      ← Back
-    </button>
-  );
-  const searchBox = (
-    <input
-      type="search"
-      placeholder="Search"
-      aria-label="Search"
-      value={search}
-      onChange={(e) => filter(e.target.value)}
-    />
-  );
   const viewTitle = (
     <div className="panel-heading workspace-title">
-      <h1>{view === "home" ? d.name : title}</h1>
+      <h1>{view === "home" ? "Welcome back, " + d.name : title}</h1>
       <div className="btn-row">
-        <button className="btn" onClick={() => run(() => post("sync"))}>
-          Refresh
-        </button>
-        {["home", "invoices", "customers"].includes(view) && (
-          <button className="btn primary" onClick={() => newInvoice()}>
-            New invoice
+        {view === "home" && (
+          <>
+            <button className="btn" onClick={addCustomer}>
+              Add customer
+            </button>
+            <button className="btn" onClick={() => newInvoice("", true)}>
+              Payment link
+            </button>
+          </>
+        )}
+        {view === "customers" && (
+          <button className="btn primary" onClick={addCustomer}>
+            Add customer
+          </button>
+        )}
+        {["home", "payments"].includes(view) && (
+          <button className="btn primary" onClick={() => newInvoice("", links)}>
+            {links ? "New payment link" : "New invoice"}
+          </button>
+        )}
+        {["wallet", "reserve"].includes(view) && (
+          <button className="btn" onClick={() => run(() => post("sync"))}>
+            Refresh
           </button>
         )}
       </div>
     </div>
   );
-  const wallet = (
+  const split = (
     <section className="glass sheet">
       <div className="panel-heading">
         <h2>Payment split</h2>
@@ -409,475 +456,370 @@ function Dashboard() {
           Edit split
         </button>
       </div>
-      <Distribution rules={d.rules} />
+      <Distribution rules={d.rules} addresses={view === "wallet"} />
     </section>
   );
   const reserve = (
     <section className="glass sheet">
       <div>
-        <span className="eyebrow">{view === "reserve" ? "Available" : "Reserve"}</span>
+        <span className="eyebrow">Available</span>
         <strong className="big">{fmt(d.reserve)}</strong>
       </div>
       <div className="btn-row">
-        <button className="btn primary" onClick={() => show("add")}>
-          Add funds
+        <button className="btn" onClick={() => show("move")}>
+          Transfer between balances
         </button>
         <button className="btn" onClick={() => show("send")}>
-          Send
-        </button>
-        <button className="btn" onClick={() => show("withdraw")}>
-          Move to Business
+          Send to a recipient
         </button>
       </div>
     </section>
   );
-  function formData(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    return Object.fromEntries(new FormData(e.currentTarget));
-  }
-  const focused = (content: React.ReactNode) => (
-    <div className="sheet glass focused">
-      {close}
-      {content}
-    </div>
+  const refresh = (
+    <button className="plain" onClick={() => run(() => post("sync"))}>
+      Refresh
+    </button>
   );
   function content() {
-    if (review)
-      return focused(
-        <>
-          <h2>Review transfer</h2>
-          <strong className="big">{review.amount} XLM</strong>
-          <p>
-            From {["Save", "Deposit", "Transfer"].includes(review.kind) ? "Business" : "Reserve"} to{" "}
-            {review.target || (["Save", "Deposit"].includes(review.kind) ? "Reserve" : "Business")}
-          </p>
-          {review.kind === "Withdraw" && <code>{main}</code>}
-          {["Send", "Run", "Withdraw"].includes(review.kind) && (
-            <p>
-              Remaining in Reserve ·{" "}
-              {fmt(BigInt(d.reserve) - BigInt(Math.round(Number(review.amount) * 1e7)))}
-            </p>
-          )}
-          <button
-            className="btn primary"
-            onClick={() =>
-              review.kind === "Deposit" ? run(() => walletTx("", phase, review.amount, main)) : action(review)
-            }
-          >
-            {review.kind === "Deposit" ? "Approve in wallet" : "Approve with passkey"}
-          </button>
-        </>,
-      );
-    if (["add", "send", "transfer", "withdraw"].includes(panel)) {
-      const send = panel === "send" || panel === "transfer";
-      const fromBusiness = panel === "add" || panel === "transfer";
-      const kind =
-        panel === "add"
-          ? smart
-            ? "Save"
-            : "Deposit"
-          : panel === "send"
-            ? "Send"
-            : panel === "transfer"
-              ? "Transfer"
-              : "Withdraw";
-      return focused(
-        <form onSubmit={(e) => confirm({ ...formData(e), kind })}>
-          <h2>{panel === "add" ? "Add to Reserve" : panel === "withdraw" ? "Move to Business" : "Send"}</h2>
-          <p>Available · {fmt(fromBusiness ? d.business : d.reserve)}</p>
-          {send && (
-            <label>
-              Receiving address
-              <input name="target" required placeholder="G…" pattern="G[A-Z2-7]{55}" />
-            </label>
-          )}
-          <label>
-            Amount (XLM)
-            <input
-              name="amount"
-              type="number"
-              step="0.0000001"
-              min="0.0000001"
-              max={raw(fromBusiness ? d.business : d.reserve)}
-              required
-            />
-          </label>
-          <button className="btn primary">Review transfer</button>
-        </form>,
-      );
-    }
     if (panel === "new")
-      return focused(
-        <form
-          onSubmit={async (e) => {
-            const values = formData(e);
-            if (currency !== "XLM" && (!quote || quote.expires * 1000 <= Date.now() + 30000)) {
-              try {
-                phase("Checking rates…");
-                fail("");
-                quoteSet(await post("quote", { currency, local: values.amount }));
-              } catch (e) {
-                fail(reason(e));
-              } finally {
-                phase("");
-              }
-              return;
-            }
-            action(
-              {
-                kind: "Issue",
-                ...values,
-                ...(custom ? { rules: custom } : {}),
-                currency,
-                ...(quote ? { amount: raw(quote.amount), local: quote.local, expires: quote.expires } : {}),
-                reusable: draft,
-              },
-              (n) => detail(n.invoices[0].id),
-            );
-          }}
-        >
-          <h2>{draft ? "New payment link" : "New invoice"}</h2>
-          <label>
-            {draft ? "Link title" : "Customer"}
-            <input name="customer" maxLength={100} defaultValue={customer} list="names" required />
-          </label>
-          <datalist id="names">
-            {customers.map((name) => (
-              <option key={name}>{name}</option>
-            ))}
-          </datalist>
-          {!draft && (
-            <label>
-              Currency
-              <select
-                value={currency}
-                onChange={(e) => {
-                  currencySet(e.target.value);
-                  quoteSet(undefined);
-                }}
-              >
-                {["XLM", "USD", "NGN", "GBP", "EUR"].map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-              </select>
-            </label>
-          )}
-          <label>
-            Amount ({currency})
-            <input
-              name="amount"
-              type="number"
-              step={currency === "XLM" ? "0.0000001" : "0.01"}
-              min={currency === "XLM" ? "0.0000001" : "0.01"}
-              onChange={() => quoteSet(undefined)}
-              required
-            />
-          </label>
-          {currency !== "XLM" &&
-            (quote ? (
-              <p>
-                {fmt(quote.amount)} · Pay by {new Date(quote.expires * 1000).toLocaleTimeString()}{" "}
-                <button type="button" className="plain" onClick={() => quoteSet(undefined)}>
-                  Refresh quote
-                </button>
-              </p>
-            ) : (
-              <p>The XLM quote expires in 15 minutes. For longer payment windows, choose XLM.</p>
-            ))}
-          {!draft && (
-            <label>
-              Due date
-              <input name="due" type="date" />
-            </label>
-          )}
-          <label>
-            Note
-            <input name="note" maxLength={240} />
-          </label>
-          <div className="line">
-            <b>Payment split</b>
-            {d.rules.length > 1 && (
-              <button type="button" className="plain" onClick={() => setCustom(custom ? undefined : d.rules)}>
-                {custom ? "Use default split" : draft ? "Edit for this link" : "Edit for this invoice"}
-              </button>
-            )}
+      return (
+        <InvoiceEditor
+          data={d}
+          initial={customer}
+          link={draft}
+          busy={busy}
+          cancel={() => show(draft && view === "payments" ? "links" : "")}
+          createCustomer={createCustomer}
+          issue={(input) => action(input, (n) => detail(n.invoices[0].id))}
+        />
+      );
+    if (panel === "addCustomer")
+      return (
+        <section className="sheet glass focused compact">
+          <CustomerForm
+            cancel={() => show("")}
+            save={(fields) => createCustomer(fields, (c) => openCustomer(c.id))}
+          />
+        </section>
+      );
+    if (review)
+      return (
+        <section className="sheet glass focused compact">
+          <h2>Review scheduled payment</h2>
+          <Steps step={busy ? 2 : 1} labels={["Schedule", "Review", "Authorize"]} />
+          <strong className="big">{review.amount} XLM</strong>
+          <small>From Reserve to</small>
+          <code>{review.target}</code>
+          <div className="btn-row">
+            <button className="btn" onClick={() => confirm(undefined)}>
+              Cancel
+            </button>
+            <button className="btn primary" onClick={() => action({ kind: "Run", id: review.id })}>
+              Authorize with passkey
+            </button>
           </div>
-          {custom && (
-            <div className="rule">
-              {custom.slice(1).map((r, index) => (
-                <div key={index} className="line">
-                  <span>{r.label}</span>
-                  <label className="percent">
-                    <input
-                      aria-label={r.label + " percentage"}
-                      type="number"
-                      step="0.01"
-                      min="0.01"
-                      max="99.99"
-                      required
-                      value={r.bps / 100 || ""}
-                      onChange={(event) => {
-                        const bps = Math.round(Number(event.target.value) * 100);
-                        const changed = custom.map((item, i) => (i === index + 1 ? { ...item, bps } : item));
-                        changed[0] = {
-                          ...changed[0],
-                          bps: Math.max(0, 10000 - changed.slice(1).reduce((sum, item) => sum + item.bps, 0)),
-                        };
-                        setCustom(changed);
-                      }}
-                    />{" "}
-                    %
-                  </label>
-                </div>
-              ))}
-              {custom[0].bps === 0 && <p role="alert">Leave a share for Business.</p>}
-            </div>
-          )}
-          <Distribution rules={custom || d.rules} />
-          <button className="btn primary" disabled={custom?.[0].bps === 0}>
-            {draft ? "Create link" : currency !== "XLM" && !quote ? "Review quote" : "Create invoice"}
-          </button>
-        </form>,
+        </section>
+      );
+    if (["move", "send", "transfer", "schedule"].includes(panel))
+      return (
+        <Money
+          panel={panel}
+          edit={panel === "schedule" ? editing : undefined}
+          data={d}
+          busy={busy}
+          cancel={() => show("")}
+          confirm={(v) => (v.kind === "Deposit" ? run(() => deposit(phase, v.amount, main)) : action(v))}
+        />
       );
     if (panel === "detail" && inv) {
       const link = location.origin + "/pay/" + inv.token;
-      return focused(
-        <>
-          <h2>{inv.customer}</h2>
-          <strong className="big">{fmt(inv.amount)}</strong>
-          <p>{inv.note}</p>
-          {inv.quote && (
-            <p>
-              {inv.quote.currency} {inv.quote.local} · Quote expires{" "}
-              {new Date(inv.quote.expires * 1000).toLocaleString()}
-            </p>
-          )}
-          {inv.status === "open" ? (
-            <>
-              <QrCode value={link} />
-              <div className="btn-row">
+      const settled = payments.filter((p) => p.invoice === inv.id);
+      return (
+        <section className="glass sheet compact">
+          <div className="panel-heading">
+            <h2>
+              {inv.reusable ? "Payment link" : "Invoice"} ·{" "}
+              {inv.status === "void"
+                ? "Closed"
+                : inv.status === "paid"
+                  ? "Paid"
+                  : inv.reusable
+                    ? "Active"
+                    : "Unpaid"}
+            </h2>
+            <button
+              className="plain"
+              onClick={() =>
+                show(view === "customers" ? "customer" : view === "payments" && inv.reusable ? "links" : "")
+              }
+            >
+              Back
+            </button>
+          </div>
+          <div className="editor-columns">
+            <div className="stack">
+              <h2>{inv.customer}</h2>
+              <strong className="big">{price(inv)}</strong>
+              {inv.quote && (
+                <small>
+                  {inv.status === "paid" ? "Paid" : "Estimated at issue"} · {fmt(inv.amount)}
+                  {inv.status === "open" && ". The XLM amount updates at checkout."}
+                </small>
+              )}
+              <p>
+                #{inv.id}
+                {inv.due ? " · Due " + inv.due : ""}
+              </p>
+              {inv.note && <p>{inv.note}</p>}
+              <Distribution rules={inv.rules} amount={inv.amount} />
+              <Hash value={inv.hash} label={inv.reusable ? "Link on Stellar" : "Invoice on Stellar"} />
+              {settled.map((x) => (
+                <Hash key={x.hash} value={x.hash} label={"Paid " + fmt(x.amount)} />
+              ))}
+            </div>
+            {inv.status === "open" && (
+              <div className="stack share-box">
+                <QrCode value={link} />
+                <code>{link}</code>
+                <div className="btn-row">
+                  <Copy className="btn primary" label="Copy link" value={link} />
+                  <a className="btn" href={link} target="_blank" rel="noreferrer">
+                    Open checkout ↗
+                  </a>
+                </div>
                 <button
-                  className="btn primary"
-                  onClick={async (e) => {
-                    const b = e.currentTarget;
-                    await navigator.clipboard.writeText(link);
-                    b.textContent = "Copied";
-                  }}
+                  className="plain"
+                  onClick={() => action({ kind: "Void", id: inv.id }, () => detail(inv.id))}
                 >
-                  Copy link
-                </button>
-                <a className="btn" href={link} target="_blank" rel="noreferrer">
-                  Open checkout ↗
-                </a>
-                <button className="btn" onClick={() => action({ kind: "Void", id: inv.id })}>
                   {inv.reusable ? "Close link" : "Void invoice"}
                 </button>
               </div>
-            </>
-          ) : (
-            <b>{inv.status === "paid" ? "Paid" : "Cancelled"}</b>
-          )}
-          <Distribution rules={inv.rules} amount={inv.amount} />
-          <Activity items={d.history.filter((h) => h.invoice === inv.id)} />
-        </>,
+            )}
+          </div>
+        </section>
       );
     }
-    if (panel === "schedule")
-      return focused(
-        <form
-          onSubmit={(e) => {
-            const v = formData(e);
-            action({
-              ...v,
-              kind: "Schedule",
-              id: editing?.id,
-              due: Math.floor(new Date(String(v.due)).valueOf() / 1000),
-            });
-          }}
-        >
-          <h2>{editing ? "Edit schedule" : "Schedule payment"}</h2>
-          <label>
-            Name
-            <input name="label" defaultValue={editing?.label} required />
-          </label>
-          <label>
-            Receiving address
-            <input name="target" defaultValue={editing?.recipient} pattern="G[A-Z2-7]{55}" required />
-          </label>
-          <label>
-            Amount (XLM)
-            <input
-              type="number"
-              name="amount"
-              step="0.0000001"
-              min="0.0000001"
-              defaultValue={editing && raw(editing.amount)}
-              required
-            />
-          </label>
-          <label>
-            First payment · local time
-            <input
-              name="due"
-              type="datetime-local"
-              defaultValue={date(editing ? new Date(editing.due * 1000) : new Date())}
-              required
-            />
-          </label>
-          <label>
-            Repeat
-            <select name="cadence" defaultValue={editing?.cadence || "monthly"}>
-              <option value="daily">Daily</option>
-              <option value="weekly">Weekly</option>
-              <option value="monthly">Monthly</option>
-            </select>
-          </label>
-          <p>You’ll approve each payment before it’s sent.</p>
-          <button className="btn primary">Save schedule</button>
-        </form>,
-      );
     if (view === "home")
       return (
         <>
           {viewTitle}
-          <section className="overview-totals">
-            {[
-              ["Received", fmt(sum(payments))],
-              ["Business", fmt(d.business)],
-              ["Reserve", fmt(d.reserve)],
-            ].map(([name, value]) => (
-              <div key={name}>
-                <span>{name}</span>
-                <strong>{value}</strong>
-              </div>
-            ))}
-          </section>
-          <div className="home-layout">
+          <div className="ledger-grid overview-grid">
             <section className="sheet glass">
               <div className="panel-heading">
-                <h2>Recent invoices</h2>
-                <button className="plain" onClick={() => go("invoices")}>
-                  View all →
-                </button>
+                <h2>Balances</h2>
+                {refresh}
               </div>
-              {invoices.length ? (
-                invoiceList(invoices.slice(0, 5))
-              ) : (
-                <div className="empty">
-                  <IconInvoice size={34} />
-                  <h3>Create your first invoice</h3>
-                  <p>Share a link or QR code. Each payment follows the split you choose.</p>
-                  <button className="btn primary" onClick={() => newInvoice()}>
-                    Create invoice
+              <div className="balance-pair">
+                <button onClick={() => go("wallet")}>
+                  <small>Business wallet ↗</small>
+                  <strong>{fmt(d.business)}</strong>
+                </button>
+                {hasReserve && (
+                  <button onClick={() => go("reserve")}>
+                    <small>Reserve ↗</small>
+                    <strong>{fmt(d.reserve)}</strong>
                   </button>
-                </div>
-              )}
+                )}
+              </div>
             </section>
-            {wallet}
-          </div>
-          <section className="sheet glass">
-            <h2>Activity</h2>
-            <Activity items={d.history.slice(0, 6)} />
-          </section>
-        </>
-      );
-    if (view === "invoices")
-      return (
-        <>
-          {viewTitle}
-          <section className="sheet glass">
-            <div className="panel-heading">
-              <div className="btn-row">
-                <button className={"btn " + (panel !== "links" ? "primary" : "")} onClick={() => show("")}>
-                  Invoices
-                </button>
-                <button
-                  className={"btn " + (panel === "links" ? "primary" : "")}
-                  onClick={() => show("links")}
-                >
-                  Payment links
+            <section className="sheet glass">
+              <div className="panel-heading">
+                <h2>Customer payments</h2>
+                <button className="plain" onClick={() => go("payments")}>
+                  View payments
                 </button>
               </div>
-              {panel === "links" && (
-                <button className="btn primary" onClick={() => newInvoice("", true)}>
-                  New payment link
+              <div className="balance-pair">
+                <div>
+                  <small>Total received before splits</small>
+                  <strong>{fmt(sum(payments))}</strong>
+                </div>
+                <button onClick={() => go("payments")}>
+                  <small>Unpaid invoices ↗</small>
+                  <strong>{outstanding.length}</strong>
                 </button>
-              )}
-            </div>
-            {searchBox}
-            {invoiceList(
-              d.invoices.filter((i) => i.reusable === (panel === "links") && find(i.customer + " " + i.note)),
-            )}
-          </section>
-        </>
-      );
-    if (view === "customers") {
-      const names = customers.filter(find);
-      return (
-        <>
-          {viewTitle}
-          <section className="sheet glass">
-            {panel === "customer" ? (
-              <>
-                {close}
+              </div>
+            </section>
+            <div className="stack">
+              <section className="sheet glass">
                 <div className="panel-heading">
-                  <h2>{customer}</h2>
-                  <button className="btn" onClick={() => newInvoice(customer)}>
-                    Invoice again
+                  <h2>Unpaid invoices</h2>
+                  <button className="plain" onClick={() => go("payments")}>
+                    All invoices
                   </button>
                 </div>
-                {invoiceList(invoices.filter((i) => i.customer === customer))}
-              </>
-            ) : (
-              <>
-                {searchBox}
-                {!names.length && <p>Customers appear when you create an invoice.</p>}
-                {names.map((name) => {
-                  const ids = invoices.filter((i) => i.customer === name).map((i) => i.id);
-                  return (
-                    <button
-                      className="choice"
-                      key={name}
-                      onClick={() => {
-                        client(name);
-                        show("customer");
-                      }}
-                    >
+                {invoiceList(outstanding.slice(0, 3), "You have no unpaid invoices.")}
+              </section>
+              <section className="sheet glass">
+                <div className="panel-heading">
+                  <h2>Recent activity</h2>
+                  <button className="plain" onClick={() => go("wallet")}>
+                    View all
+                  </button>
+                </div>
+                <Activity invoices={d.invoices} items={d.history.slice(0, 4)} />
+              </section>
+            </div>
+            <div className="stack">
+              {split}
+              <section className="sheet glass">
+                <div className="panel-heading">
+                  <h2>Scheduled payments</h2>
+                  <button className="plain" onClick={() => go("reserve")}>
+                    View Reserve
+                  </button>
+                </div>
+                {next ? (
+                  <>
+                    <div className="line">
                       <span>
-                        {name}
+                        {next.label}
                         <small>
-                          {ids.length} invoice{ids.length === 1 ? "" : "s"}
+                          {next.due * 1000 <= Date.now()
+                            ? "Due now"
+                            : new Date(next.due * 1000).toLocaleString()}
                         </small>
                       </span>
-                      {fmt(sum(payments.filter((x) => ids.includes(x.invoice || ""))))} →
-                    </button>
-                  );
-                })}
-              </>
-            )}
+                      <b>{fmt(next.amount)}</b>
+                    </div>
+                    {BigInt(next.amount) > BigInt(d.reserve) && (
+                      <p>
+                        Reserve needs another {fmt(BigInt(next.amount) - BigInt(d.reserve))} for this payment.
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p>{plans.length ? "All schedules are paused." : "No upcoming payments."}</p>
+                )}
+                <button
+                  className="btn"
+                  onClick={() => {
+                    go("reserve");
+                    schedule();
+                  }}
+                >
+                  Schedule payment
+                </button>
+              </section>
+            </div>
+          </div>
+        </>
+      );
+    if (view === "payments") {
+      const rows = d.invoices.filter(
+        (i) => i.reusable === links && find([i.customer, i.id, i.note].join(" ")),
+      );
+      return (
+        <>
+          {viewTitle}
+          <section className="sheet glass">
+            <div className="subnav">
+              {["Invoices", "Payment links"].map((label, i) => (
+                <button
+                  key={label}
+                  aria-pressed={links === !!i}
+                  onClick={() => {
+                    filter("");
+                    show(i ? "links" : "");
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p>
+              {links
+                ? "Share one link and accept multiple payments for the same amount."
+                : "Request a one-time payment from a customer."}
+            </p>
+            <input
+              type="search"
+              aria-label="Search payments"
+              placeholder={links ? "Search payment links" : "Search invoices"}
+              value={search}
+              onChange={(e) => filter(e.target.value)}
+            />
+            {invoiceList(rows, search ? "No results." : links ? "No payment links yet." : "No invoices yet.")}
           </section>
         </>
       );
     }
-    if (view === "wallets")
+    if (view === "customers") {
+      const person = d.customers.find((c) => c.id === customer);
+      if (panel === "customer" && person) {
+        const rows = invoices.filter((i) => i.customerId === person.id);
+        return (
+          <section className="sheet glass">
+            <div className="panel-heading">
+              <h2>{person.name}</h2>
+              <button className="plain" onClick={() => show("")}>
+                All customers
+              </button>
+            </div>
+            {person.email && <a href={"mailto:" + person.email}>{person.email}</a>}
+            {person.phone && <a href={"tel:" + person.phone}>{person.phone}</a>}
+            <div className="line">
+              <p>
+                {rows.filter((i) => i.status === "paid").length} paid ·{" "}
+                {rows.filter((i) => i.status === "open").length} unpaid
+              </p>
+              <button className="btn primary" onClick={() => newInvoice(person.id)}>
+                New invoice
+              </button>
+            </div>
+            {invoiceList(rows)}
+          </section>
+        );
+      }
+      const people = d.customers.filter((c) => find([c.name, c.email, c.phone].join(" ")));
       return (
         <>
           {viewTitle}
-          <div className="home-layout">
+          <section className="sheet glass">
+            <input
+              type="search"
+              aria-label="Search customers"
+              placeholder="Search by name, email or phone"
+              value={search}
+              onChange={(e) => filter(e.target.value)}
+            />
+            <div className="records">
+              {!people.length && (
+                <p>{search ? "No matching customers." : "Add your first customer to get started."}</p>
+              )}
+              {people.map((c) => (
+                <button key={c.id} onClick={() => openCustomer(c.id)}>
+                  <span className="monogram">{c.name[0]}</span>
+                  <span>
+                    {c.name}
+                    <small>{c.email || c.phone}</small>
+                  </span>
+                  <span className="record-value">View →</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        </>
+      );
+    }
+    if (view === "wallet")
+      return (
+        <>
+          {viewTitle}
+          <div className="ledger-grid">
             <section className="sheet glass">
               <div>
-                <span className="eyebrow">Business</span>
+                <span className="eyebrow">{smart ? "Pay4All wallet" : "External wallet"}</span>
                 <strong className="big">{fmt(d.business)}</strong>
               </div>
-              <small>Receiving address · {smart ? "Pay4All" : "External wallet"}</small>
-              <code>{main}</code>
+              <div>
+                <small>Receiving address</small>
+                <Address value={main} />
+              </div>
               <div className="btn-row">
-                <button className="btn" onClick={() => navigator.clipboard.writeText(main)}>
-                  Copy address
-                </button>
                 {smart && (
-                  <button className="btn" onClick={() => show("transfer")}>
-                    Send
+                  <button className="btn primary" onClick={() => show("transfer")}>
+                    Send XLM
                   </button>
                 )}
                 {smart && !d.funded && (
@@ -894,13 +836,15 @@ function Dashboard() {
                   </button>
                 )}
               </div>
+              <button className="plain" onClick={() => go("reserve")}>
+                View Reserve →
+              </button>
             </section>
-            {wallet}
+            {split}
           </div>
-          {reserve}
           <section className="sheet glass">
             <h2>Activity</h2>
-            <Activity items={d.history} />
+            <Activity invoices={d.invoices} items={d.history} />
           </section>
         </>
       );
@@ -941,7 +885,7 @@ function Dashboard() {
                   </span>
                   <b>{fmt(s.amount)}</b>
                 </div>
-                <code>{s.recipient}</code>
+                <Address value={s.recipient} />
                 {BigInt(s.amount) > BigInt(d.reserve) && (
                   <p>Short by {fmt(BigInt(s.amount) - BigInt(d.reserve))}</p>
                 )}
@@ -949,9 +893,7 @@ function Dashboard() {
                   <button
                     className="btn primary"
                     disabled={s.paused || s.due * 1000 > Date.now() || BigInt(s.amount) > BigInt(d.reserve)}
-                    onClick={() =>
-                      confirm({ kind: "Run", id: s.id, target: s.recipient, amount: raw(s.amount) })
-                    }
+                    onClick={() => confirm({ id: s.id, target: s.recipient, amount: raw(s.amount) })}
                   >
                     Send now
                   </button>

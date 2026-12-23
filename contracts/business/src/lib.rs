@@ -1,7 +1,7 @@
 #![no_std]
 use soroban_sdk::{
     contract, contractimpl, contracttype, token, xdr::ToXdr, Address, Bytes, BytesN, Env,
-    MuxedAddress, Vec,
+    MuxedAddress, Symbol, Vec,
 };
 
 // One instance per business. The contract is also the passkey wallet. Its
@@ -33,7 +33,14 @@ pub struct Bill {
     pub rules: Vec<Rule>,
     pub reusable: bool,
     pub closed: bool,
-    pub expires: u64,
+    pub denomination: Symbol,
+    pub rate_key: BytesN<32>,
+}
+#[contracttype]
+pub struct Settlement {
+    pub amount: i128,
+    pub until: u64,
+    pub signature: BytesN<64>,
 }
 #[contracttype]
 #[derive(Clone)]
@@ -197,6 +204,9 @@ impl Business {
             Action::Issue(id, b) => {
                 validate(&e, &b.rules);
                 assert!(b.amount > 0 && !b.closed && !db.has(&Key::Invoice(id)));
+                if b.denomination != Symbol::new(&e, "XLM") {
+                    assert!(!b.reusable && b.rate_key != BytesN::from_array(&e, &[0u8; 32]));
+                }
                 db.set(&Key::Invoice(id), &b);
             }
             Action::Void(id) => {
@@ -224,7 +234,8 @@ impl Business {
                 if let Some(old) = db.get::<_, Plan>(&key) {
                     assert!(!old.closed);
                 }
-                assert!(s.amount > 0 && s.dest != me);
+                let rules: Vec<Rule> = e.storage().instance().get(&Key::Rules).unwrap();
+                assert!(s.amount > 0 && s.dest != me && s.dest != rules.first().unwrap().dest);
                 db.set(&key, &s);
             }
             Action::Run(id, next, dest, amount) => {
@@ -236,7 +247,10 @@ impl Business {
                         && s.due <= e.ledger().timestamp()
                         && next > e.ledger().timestamp()
                 );
-                assert!(s.amount == amount && s.dest == dest);
+                let rules: Vec<Rule> = e.storage().instance().get(&Key::Rules).unwrap();
+                assert!(
+                    s.amount == amount && s.dest == dest && dest != rules.first().unwrap().dest
+                );
                 send(&e, &mut c, s.dest.clone(), s.amount, true);
                 s.due = next;
                 db.set(&k, &s);
@@ -287,7 +301,13 @@ impl Business {
         save(&e, &c);
         c.reserve
     }
-    pub fn pay(e: Env, payer: Address, target: MuxedAddress, reference: u64) -> i128 {
+    pub fn pay(
+        e: Env,
+        payer: Address,
+        target: MuxedAddress,
+        reference: u64,
+        charge: Settlement,
+    ) -> i128 {
         let mut c = config(&e);
         let me = e.current_contract_address();
         assert!(!c.frozen && target.address() == me && payer != me);
@@ -296,20 +316,37 @@ impl Business {
         let k = Key::Invoice(id);
         let mut b: Bill = db.get(&k).unwrap();
         let receipt = Key::Paid(id, reference);
-        assert!(
-            !b.closed
-                && !db.has(&receipt)
-                && (b.expires == 0 || b.expires >= e.ledger().timestamp())
-        );
+        assert!(!b.closed && !db.has(&receipt) && charge.amount > 0);
+        // XLM bills have a fixed stroop amount. Fiat bills store minor units
+        // and bind a single rate attestation key at issue, with no spend authority.
+        if b.denomination == Symbol::new(&e, "XLM") {
+            assert!(charge.amount == b.amount);
+        } else {
+            let now = e.ledger().timestamp();
+            assert!(charge.until >= now && charge.until <= now + 210);
+            let terms = (
+                e.ledger().network_id(),
+                me,
+                id,
+                b.denomination.clone(),
+                b.amount,
+                payer.clone(),
+                charge.amount,
+                charge.until,
+            )
+                .to_xdr(&e);
+            e.crypto()
+                .ed25519_verify(&b.rate_key, &terms, &charge.signature);
+        }
         payer.require_auth();
         let t = token::Client::new(&e, &c.token);
-        let mut remaining = b.amount;
+        let mut remaining = charge.amount;
         for i in (0..b.rules.len()).rev() {
             let r = b.rules.get(i).unwrap();
             let part = if i == 0 {
                 remaining
             } else {
-                b.amount * (r.share as i128) / 10000
+                charge.amount * (r.share as i128) / 10000
             };
             remaining -= part;
             assert!(part > 0 && r.dest != payer);
@@ -324,6 +361,6 @@ impl Business {
         }
         db.set(&receipt, &payer);
         save(&e, &c);
-        b.amount
+        charge.amount
     }
 }

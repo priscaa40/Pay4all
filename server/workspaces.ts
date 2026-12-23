@@ -10,7 +10,7 @@ export type Workspace = {
     format: "cose";
     counter: number;
   } | null;
-  business?: Business;
+  ledger?: Business;
   recoveryTx?: { contract: string; tx: string; until: number };
 };
 let loaded = false;

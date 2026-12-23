@@ -1,3 +1,4 @@
+import { Busy } from "./Controls";
 import { useEffect, useRef, useState } from "react";
 import { api, openWorkspace, prepareSignIn } from "./api";
 import { IconFace, IconInvoice, IconLock, IconRepeat } from "./icons";
@@ -158,6 +159,7 @@ export function Welcome({
   }
   return (
     <div className="welcome">
+      <Busy message={busy ? "Waiting for your passkey…" : ""} />
       <div className="ambient" />
       <header className="pay-header">
         <button disabled={busy || preparing} onClick={() => change("home")} aria-label="Pay4All homepage">
