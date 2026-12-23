@@ -17,6 +17,7 @@
     "contracts:business": "stellar contract build --package payllar-business",
     "prepare:business": "tsx scripts/prepare-business.ts",
     "check:business": "tsx scripts/check-business.ts",
+    "check:recovery": "tsx scripts/check-recovery.ts",
     "verify:testnet": "tsx scripts/verify-testnet.ts",
     "server": "tsx server/index.ts",
     "web:dev": "npm --prefix web run dev",

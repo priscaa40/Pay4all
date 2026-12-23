@@ -1,12 +1,9 @@
 import { settlement } from "../server/settlement.js";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { origin, testnetOwner } from "./testnet-owner.js";
 import { Contract } from "@stellar/stellar-sdk";
 import {
   action,
   deploy,
-  sha,
-  challenge,
-  proof,
   balances,
   issue,
   execute,
@@ -18,11 +15,9 @@ import {
 import { scAddress, scI128, scU64, buildMuxedContractAddress } from "../server/stellar.js";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-const origin = "http://localhost:5837";
-const kp = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-const pub = kp.publicKey.export({ format: "der", type: "spki" }).subarray(-65);
+const signerKey = testnetOwner();
 const { contract } = await deploy(
-  pub,
+  signerKey.publicKey,
   origin,
   JSON.parse(readFileSync("deployments/business.json", "utf8")).wasmHash,
 );
@@ -33,24 +28,7 @@ const rules = [
   { label: "Payroll", reserveId: "1", recipient: contract, bps: 1000, save: true },
 ];
 async function owner(op: ReturnType<typeof action>) {
-  const state = await balances(contract);
-  const until = Math.floor(Date.now() / 1000) + 180;
-  const client = Buffer.from(
-    JSON.stringify({
-      type: "webauthn.get",
-      challenge: challenge(contract, state.nonce, until, op),
-      origin,
-      crossOrigin: false,
-    }),
-  );
-  const auth = Buffer.concat([sha("localhost"), Buffer.from([5, 0, 0, 0, 0])]);
-  const signature = sign("sha256", Buffer.concat([auth, sha(client)]), kp.privateKey);
-  const p = proof({
-    authenticatorData: auth.toString("base64url"),
-    clientDataJSON: client.toString("base64url"),
-    signature: signature.toString("base64url"),
-  });
-  const call = router.call("approve", op, scU64(until), p);
+  const call = await signerKey.approval(contract, op);
   console.log("Approved", await execute(call));
   return call;
 }
