@@ -1,32 +1,33 @@
-import { getApiSessionId, loadProof, saveProof } from "./session";
+import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
+import { clearWorkspace, loadProof, loadWorkspace, saveProof } from "./session";
+import type { RecurringPayout, WorkspaceSession } from "./types";
 
-export class PasskeyError extends Error {
-  code: "cancelled" | "unavailable" | "failed";
-  constructor(message: string, code: "cancelled" | "unavailable" | "failed") {
-    super(message);
-    this.code = code;
-  }
+function merchantHeaders(input?: HeadersInit) {
+  const headers = new Headers(input);
+  const credential = loadWorkspace()?.credentialIdHex;
+  if (credential) headers.set("x-pay4all-credential", credential);
+  const proof = loadProof();
+  if (proof) headers.set("x-pay4all-proof", proof);
+  return headers;
 }
 
 export async function api(path: string, options: RequestInit = {}) {
-  const headers = new Headers(options.headers || {});
-  headers.set("x-pay4all-session", getApiSessionId());
-  const proof = loadProof();
-  if (proof) headers.set("x-pay4all-proof", proof);
+  const headers = merchantHeaders(options.headers);
   if (options.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
   const response = await fetch(path, { ...options, headers, credentials: "include" });
   const data = await response.json().catch(() => ({}));
+  if (path === "/api/state" && response.status === 401) {
+    clearWorkspace();
+    location.replace("/");
+  }
   if (!response.ok) throw new Error(data.error || "Something went wrong. Please try again.");
   return data;
 }
 
 export async function downloadCsv() {
-  const headers = new Headers();
-  headers.set("x-pay4all-session", getApiSessionId());
-  const proof = loadProof();
-  if (proof) headers.set("x-pay4all-proof", proof);
+  const headers = merchantHeaders();
   const response = await fetch("/api/export.csv", { headers, credentials: "include" });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
@@ -41,143 +42,42 @@ export async function downloadCsv() {
   URL.revokeObjectURL(url);
 }
 
-export function toHex(buf: ArrayBuffer | Uint8Array): string {
-  const arr = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-  return Array.from(arr)
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
+type PasskeyAction =
+  | { action: "register"; name: string }
+  | { action: "signin" | "freeze" }
+  | { action: "payout"; payout: Pick<RecurringPayout, "id" | "amount" | "recipient"> };
 
-function hexToBytes(hex: string): Uint8Array<ArrayBuffer> {
-  const clean = hex.replace(/[^0-9a-f]/gi, "");
-  const out = new Uint8Array(clean.length / 2);
-  for (let i = 0; i < out.length; i += 1) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
-  return out;
-}
-
-export function webAuthnAvailable(): boolean {
-  return Boolean(window.PublicKeyCredential && navigator.credentials);
-}
-
-export async function platformPasskeyAvailable(): Promise<boolean> {
-  if (!window.PublicKeyCredential || !navigator.credentials) return false;
-  if (typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable !== "function") {
-    return false;
+export async function useDevicePasskey(input: PasskeyAction) {
+  if (!window.isSecureContext || !window.PublicKeyCredential || !navigator.credentials) {
+    throw new Error("Open Pay4All over HTTPS in a browser that supports passkeys.");
   }
+  const optionsJSON = await api("/api/passkey/options", { method: "POST", body: JSON.stringify(input) });
+  let response;
   try {
-    return await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
-  } catch {
-    return false;
+    response = input.action === "register"
+      ? await startRegistration({ optionsJSON })
+      : await startAuthentication({ optionsJSON });
+  } catch (error) {
+    const name = error instanceof Error ? error.name : "";
+    if (name === "AbortError" || name === "NotAllowedError") {
+      throw new Error("Verification was cancelled or timed out. Try again when you’re ready.");
+    }
+    throw new Error("Couldn’t use that passkey. Try again or choose another device in the passkey prompt.");
   }
+  const result = await api("/api/passkey/finish", { method: "POST", body: JSON.stringify({ response }) });
+  if (result.proof) saveProof(result.proof);
+  return result;
 }
 
-function passkeyFailure(err: unknown): PasskeyError {
-  const name = err && typeof err === "object" && "name" in err ? String((err as { name: string }).name) : "";
-  if (name === "NotAllowedError" || name === "AbortError") {
-    return new PasskeyError("Face ID or fingerprint was cancelled. Try again when you are ready.", "cancelled");
-  }
-  if (name === "NotSupportedError") {
-    return new PasskeyError("This browser or device cannot use Face ID or fingerprint.", "unavailable");
-  }
-  if (name === "SecurityError") {
-    return new PasskeyError("Face ID needs a secure browser address. Open Pay4All from a trusted https page and try again.", "failed");
-  }
-  return new PasskeyError("Face ID or fingerprint could not be confirmed. Try again.", "failed");
-}
-
-async function serverChallenge() {
-  const data = await api("/api/passkey/challenge");
-  if (!data?.challengeId || !data?.challengeHex) {
-    throw new PasskeyError("Could not start Face ID or fingerprint. Try again.", "failed");
-  }
-  return data as { challengeId: string; challengeHex: string };
-}
-
-export async function createDevicePasskey(displayName: string) {
-  if (!webAuthnAvailable()) {
-    throw new PasskeyError("This browser or device cannot use Face ID or fingerprint.", "unavailable");
-  }
-  const challenge = await serverChallenge();
-  let cred: PublicKeyCredential | null = null;
-  try {
-    cred = (await navigator.credentials.create({
-      publicKey: {
-        challenge: hexToBytes(challenge.challengeHex),
-        rp: { name: "Pay4All" },
-        user: {
-          id: crypto.getRandomValues(new Uint8Array(16)),
-          name: displayName || "Pay4All workspace",
-          displayName: displayName || "Pay4All workspace",
-        },
-        pubKeyCredParams: [
-          { alg: -7, type: "public-key" },
-          { alg: -257, type: "public-key" },
-        ],
-        authenticatorSelection: {
-          userVerification: "required",
-          residentKey: "preferred",
-        },
-        timeout: 60000,
-        attestation: "none",
-      },
-    })) as PublicKeyCredential | null;
-  } catch (err) {
-    throw passkeyFailure(err);
-  }
-  if (!cred) {
-    throw new PasskeyError("Face ID or fingerprint was cancelled. Try again when you are ready.", "cancelled");
-  }
-  const resp = cred.response as AuthenticatorAttestationResponse;
-  const spki = resp.getPublicKey?.();
-  if (!spki) {
-    throw new PasskeyError("This device did not return a Face ID key. Try again.", "failed");
-  }
-  const credentialIdHex = toHex(cred.rawId);
-  const publicKeyHex = toHex(spki);
-  await api("/api/passkey/register", {
-    method: "POST",
-    body: JSON.stringify({ credentialIdHex, publicKeyHex }),
-  });
-  return { credentialIdHex, publicKeyHex };
-}
-
-export async function verifyPasskey(credentialIdHex?: string) {
-  if (!webAuthnAvailable()) {
-    throw new PasskeyError("This browser or device cannot use Face ID or fingerprint.", "unavailable");
-  }
-  const challenge = await serverChallenge();
-  let assertion: PublicKeyCredential | null = null;
-  try {
-    assertion = (await navigator.credentials.get({
-      publicKey: {
-        challenge: hexToBytes(challenge.challengeHex),
-        allowCredentials: credentialIdHex
-          ? [{ id: hexToBytes(credentialIdHex), type: "public-key" as const }]
-          : undefined,
-        timeout: 60000,
-        userVerification: "required",
-      },
-    })) as PublicKeyCredential | null;
-  } catch (err) {
-    throw passkeyFailure(err);
-  }
-  if (!assertion) {
-    throw new PasskeyError("Face ID or fingerprint was cancelled. Try again when you are ready.", "cancelled");
-  }
-  const resp = assertion.response as AuthenticatorAssertionResponse;
-  const data = await api("/api/passkey/verify", {
-    method: "POST",
-    body: JSON.stringify({
-      challengeId: challenge.challengeId,
-      credentialIdHex: toHex(assertion.rawId),
-      clientDataJSONHex: toHex(resp.clientDataJSON),
-      authenticatorDataHex: toHex(resp.authenticatorData),
-      signatureHex: toHex(resp.signature),
-    }),
-  });
-  if (!data?.proof) {
-    throw new PasskeyError("Face ID or fingerprint could not be confirmed. Try again.", "failed");
-  }
-  saveProof(data.proof);
-  return data.proof as string;
+export async function openWorkspace(name?: string): Promise<WorkspaceSession> {
+  const result = await useDevicePasskey(name ? { action: "register", name } : { action: "signin" });
+  const businessName = result.businessName || "Pay4All";
+  return {
+    id: result.credentialIdHex, credentialIdHex: result.credentialIdHex,
+    name: businessName, businessName, passkeyEnabled: true,
+    setupComplete: Boolean(result.setupComplete),
+    wallets: result.wallets || { main: "", tax: "", partner: "" },
+    shares: result.shares || { main: 70, tax: 20, partner: 10 },
+    createdAt: new Date().toISOString(),
+  };
 }

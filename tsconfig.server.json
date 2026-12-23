@@ -13,5 +13,5 @@
     "sourceMap": false
   },
   "include": ["server/**/*.ts", "server/**/*.d.ts", "server.ts", "api/**/*.ts", "cursor/**/*.js"],
-  "exclude": ["server/**/*.test.ts"]
+  "exclude": ["server/**/*.test.ts", "server/test/**"]
 }

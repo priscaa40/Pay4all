@@ -186,7 +186,7 @@ export type SandboxSession = {
   freezeReason: string;
   pqNonceBump: number;
   recurring: SandboxRecurring[];
-  passkey: { registeredAt: string; credentialIdHex: string; publicKeyHex: string } | null;
+  passkey: { registeredAt: string; credentialIdHex: string; publicKeyHex: string; format?: "cose"; counter?: number } | null;
   books: WalletBooks;
   recipientBooks: Record<string, bigint>;
   settledVolumeDelta: bigint;
@@ -326,7 +326,7 @@ export function createSandboxSession(): SandboxSession {
 
 function pruneSessions() {
   if (sessions.size <= MAX_SESSIONS) return;
-  const oldest = [...sessions.entries()].sort((a, b) => a[1].updatedAt - b[1].updatedAt);
+  const oldest = [...sessions.entries()].filter(([, session]) => !session.passkey).sort((a, b) => a[1].updatedAt - b[1].updatedAt);
   for (const [id, session] of oldest.slice(0, sessions.size - MAX_SESSIONS)) {
     for (const invoice of session.invoices) {
       if (invoice.checkoutToken) checkoutIndex.delete(invoice.checkoutToken);
@@ -601,7 +601,7 @@ function ensureRecoveryKey(session: SandboxSession) {
   if (!session.recoveryKey) session.recoveryKey = newRecoveryKey();
 }
 
-function rulesFromShares(
+export function rulesFromShares(
   wallets: WorkspaceWallets,
   shares: { main: number; tax: number; partner: number }
 ): SplitRule[] {
@@ -1010,7 +1010,7 @@ export function sandboxExecuteRecurring(
 
   const now = Math.floor(Date.now() / 1000);
   if (!opts.simulateDue && Number(schedule.next_due_at) > now) {
-    throw new Error("This payout is not due yet. In practice mode you can simulate the due date first.");
+    throw new Error("This payout is not due yet. In test mode you can simulate the due date first.");
   }
 
   const amount = asBigInt(schedule.amount);
@@ -1168,23 +1168,11 @@ export function sandboxCreateLink(
   return link;
 }
 
-export function sandboxRegisterPasskey(session: SandboxSession, credentialIdHex: string, publicKeyHex: string) {
-  if (!/^[0-9a-fA-F]+$/.test(credentialIdHex) || credentialIdHex.length < 8) {
-    throw new Error("Face ID or fingerprint is not set up on this device yet.");
+export function findCredential(credentialIdHex: string) {
+  ensureLoaded();
+  for (const [id, session] of sessions) {
+    if (session.passkey?.credentialIdHex === credentialIdHex) return { id, session };
   }
-  if (!/^[0-9a-fA-F]+$/.test(publicKeyHex) || publicKeyHex.length < 130) {
-    throw new Error("That device could not be saved. Try Face ID or fingerprint again.");
-  }
-  session.passkey = {
-    registeredAt: String(Math.floor(Date.now() / 1000)),
-    credentialIdHex,
-    publicKeyHex,
-  };
-  persistNow();
-  return {
-    registeredAt: session.passkey.registeredAt,
-    credentialIdHex: session.passkey.credentialIdHex.slice(0, 32),
-  };
 }
 
 export function sandboxFreeze(live: LiveState, session: SandboxSession, reason: string) {

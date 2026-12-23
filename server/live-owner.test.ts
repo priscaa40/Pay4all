@@ -1,3 +1,4 @@
+import { testPasskey } from "./test/passkey.js";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import test from "node:test";
@@ -60,8 +61,7 @@ test("sandbox writes stay available when signing secrets are unset", async () =>
   );
   try {
     await waitForHealth(port);
-    const boot = await fetch(`http://127.0.0.1:${port}/api/session`);
-    const cookie = (boot.headers.getSetCookie?.() || []).find((value) => value.startsWith("pay4all_session="))?.split(";")[0] || "";
+    const { cookie } = await testPasskey(port)("register");
     const res = await fetch(`http://127.0.0.1:${port}/api/invoices`, {
       method: "POST",
       headers: {
@@ -71,7 +71,7 @@ test("sandbox writes stay available when signing secrets are unset", async () =>
       },
       body: JSON.stringify({ customer: "Ada", amountXlm: 12, memoNote: "Test" }),
     });
-    assert.notEqual(res.status, 403);
+    assert.equal(res.status, 200);
   } finally {
     stopServer(child);
   }

@@ -1,3 +1,4 @@
+import { testPasskey } from "./test/passkey.js";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import test from "node:test";
@@ -96,7 +97,10 @@ test("public sessions ignore client-chosen ids and mint an HttpOnly cookie", asy
     assert.match(setCookie, /pay4all_session=[0-9a-f]{64}/);
     assert.match(setCookie, /HttpOnly/i);
     assert.match(setCookie, /SameSite=Lax/i);
-    const cookie = cookieFrom(first);
+    const unsigned = cookieFrom(first);
+    const register = testPasskey(port);
+    const { cookie } = await register("register", unsigned);
+    assert.notEqual(cookie, unsigned);
 
     const setup = await fetch(`http://127.0.0.1:${port}/api/workspace`, {
       method: "POST",
@@ -120,6 +124,7 @@ test("public sessions ignore client-chosen ids and mint an HttpOnly cookie", asy
     const stolen = await fetch(`http://127.0.0.1:${port}/api/state`, {
       headers: { "x-pay4all-session": "attackerchosenid01" },
     });
+    assert.equal(stolen.status, 401);
     const stolenState = await stolen.json();
     assert.notEqual(stolenState.businessName, "Northstar");
 

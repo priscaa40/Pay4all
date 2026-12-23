@@ -123,7 +123,7 @@ export interface AppState {
   lastBalanceDelta?: Record<string, string>;
 }
 
-export type ViewId = "home" | "invoices" | "payouts" | "safety" | "settings";
+export type ViewId = "home" | "invoices" | "customers" | "wallets" | "payouts" | "safety" | "settings";
 
 export interface WorkspaceWallets {
   main: string;
@@ -137,7 +137,6 @@ export interface WorkspaceSession {
   businessName: string;
   passkeyEnabled: boolean;
   credentialIdHex?: string;
-  practiceMode: boolean;
   setupComplete: boolean;
   wallets: WorkspaceWallets;
   shares: { main: number; tax: number; partner: number };

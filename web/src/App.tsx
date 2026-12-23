@@ -1,18 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { shareTotal, sharesAreValid, stellarAddressError } from "./address";
-import { api, createDevicePasskey, downloadCsv, PasskeyError, platformPasskeyAvailable, verifyPasskey } from "./api";
-import { IconFace, IconHome, IconInvoice, IconRepeat, IconSearch, IconSettings, IconShield } from "./icons";
+import { api, downloadCsv, useDevicePasskey } from "./api";
+import { Overview, Customers, Wallets } from "./WorkspacePanels";
+import { Welcome, Wordmark } from "./Welcome";
+import { IconCustomers, IconWallet, IconFace, IconHome, IconInvoice, IconRepeat, IconSearch, IconSettings, IconShield } from "./icons";
 import { fmtLocal, fmtXlm, invoiceMoney, price14ToUsd, xlmNumber } from "./money";
 import { QrCode } from "./QrCode";
 import { currentPath, navigate, parsePath, payPath, viewPath } from "./routes";
-import {
-  clearWorkspace,
-  createWorkspace,
-  loadSavedWorkspace,
-  loadWorkspace,
-  saveWorkspace,
-  startFreshApiSession,
-} from "./session";
+import { clearWorkspace, loadWorkspace, saveWorkspace } from "./session";
 import type {
   AppState,
   CheckoutView,
@@ -27,9 +22,9 @@ import type {
 const NAV: { id: ViewId; label: string; icon: React.ReactNode }[] = [
   { id: "home", label: "Home", icon: <IconHome /> },
   { id: "invoices", label: "Invoices", icon: <IconInvoice /> },
+  { id: "customers", label: "Customers", icon: <IconCustomers /> },
+  { id: "wallets", label: "Wallets", icon: <IconWallet /> },
   { id: "payouts", label: "Payouts", icon: <IconRepeat /> },
-  { id: "safety", label: "Safety", icon: <IconShield /> },
-  { id: "settings", label: "Settings", icon: <IconSettings /> },
 ];
 
 const PRESETS = [
@@ -38,20 +33,8 @@ const PRESETS = [
   { id: "creator", label: "Creator + Reserve", main: 80, tax: 15, partner: 5, partnerLabel: "Reserve" },
 ];
 
-const PRACTICE_BADGE = "Practice mode — test money";
-const PAGE_TITLES: Record<ViewId, string> = {
-  home: "Home",
-  invoices: "Invoices",
-  payouts: "Payouts",
-  safety: "Safety",
-  settings: "Settings",
-};
-
+const TEST_BADGE = "Test mode";
 const short = (s?: string) => (s && s.length > 14 ? `${s.slice(0, 6)}…${s.slice(-6)}` : s || "");
-
-function sharePct(bps?: number, fallback = 0) {
-  return ((bps ?? fallback) / 100).toLocaleString(undefined, { maximumFractionDigits: 2 });
-}
 
 function cadenceLabel(row: RecurringPayout) {
   if (row.cadence === "weekly") return "Weekly";
@@ -77,15 +60,6 @@ function dueLabel(invoice: Invoice) {
 
 function checkoutUrl(token?: string) {
   return token ? `${window.location.origin}${payPath(token)}` : "";
-}
-
-function BrandMark({ compact = false }: { compact?: boolean }) {
-  return (
-    <>
-      <img className="brand-icon" src="/pay4all-icon.png" alt="" width={compact ? 28 : 32} height={compact ? 28 : 32} />
-      <strong>Pay4All</strong>
-    </>
-  );
 }
 
 function ShareTotal({ main, tax, partner }: { main: string; tax: string; partner: string }) {
@@ -177,7 +151,7 @@ function CustomerCheckout({ token }: { token: string }) {
       <div className="ambient" />
       <header className="landing-bar glass">
         <div className="brand-button">
-          <BrandMark />
+          <Wordmark />
         </div>
         <span className="chip">Customer checkout</span>
       </header>
@@ -262,16 +236,9 @@ function CustomerCheckout({ token }: { token: string }) {
 function MerchantApp({ path }: { path: string }) {
   const route = parsePath(path);
   const [workspace, setWorkspace] = useState<WorkspaceSession | null>(() => loadWorkspace());
-  const [authMode, setAuthMode] = useState<"signup" | "signin">("signup");
-  const [showAuth, setShowAuth] = useState(false);
   const [pendingPath, setPendingPath] = useState<string | null>(null);
-  const [displayName, setDisplayName] = useState("");
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [passkeyFailed, setPasskeyFailed] = useState(false);
-  const [canUsePasskey, setCanUsePasskey] = useState<boolean | null>(null);
   const [state, setState] = useState<AppState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [sessionExpired, setSessionExpired] = useState(false);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
@@ -329,18 +296,10 @@ function MerchantApp({ path }: { path: string }) {
   const [recoveryInput, setRecoveryInput] = useState("");
   const [confirmPayout, setConfirmPayout] = useState<RecurringPayout | null>(null);
 
-  const saved = loadSavedWorkspace();
-  const activity = state?.activity || [];
   const view: ViewId = route.name === "app" ? route.view : "home";
 
   const loadState = async () => {
     try {
-      const session = await api("/api/session");
-      if (workspace?.setupComplete && session.expired) {
-        setSessionExpired(true);
-      } else {
-        setSessionExpired(false);
-      }
       const data = await api("/api/state");
       setState(data);
       setLoadError(null);
@@ -352,7 +311,7 @@ function MerchantApp({ path }: { path: string }) {
         setPartnerPct(String((data.splitRules.find((r: { label: string }) => r.label === "PARTNER")?.bps || 1000) / 100));
         splitsHydrated.current = true;
       }
-      if (workspace && data.setupComplete && !workspace.setupComplete) {
+      if (workspace && data.setupComplete && (!workspace.setupComplete || (data.writeEnabled && !workspace.wallets.main && data.accounts.mainWallet))) {
         const next = {
           ...workspace,
           setupComplete: true,
@@ -371,10 +330,6 @@ function MerchantApp({ path }: { path: string }) {
       setLoadError(e.message);
     }
   };
-
-  useEffect(() => {
-    platformPasskeyAvailable().then(setCanUsePasskey);
-  }, []);
 
   useEffect(() => {
     if (workspace) loadState();
@@ -467,106 +422,17 @@ function MerchantApp({ path }: { path: string }) {
     }
   };
 
-  const confirmPasskey = async () => {
-    if (!workspace) throw new Error("Sign in first.");
-    if (workspace.practiceMode) return;
-    await verifyPasskey(workspace.credentialIdHex);
-  };
-
-  const handleSignUp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!displayName.trim()) {
-      setAuthError("Enter a business name.");
-      return;
-    }
-    setAuthError(null);
-    setPasskeyFailed(false);
-    setBusy("Waiting for Face ID or fingerprint…");
+  const handleSignOut = async () => {
+    if (busy) return;
+    setBusy("Signing out…");
     try {
-      await startFreshApiSession();
-      const passkey = await createDevicePasskey(displayName.trim());
-      await verifyPasskey(passkey.credentialIdHex);
-      const session = createWorkspace({
-        name: displayName.trim(),
-        businessName: displayName.trim(),
-        passkeyEnabled: true,
-        credentialIdHex: passkey.credentialIdHex,
-      });
-      splitsHydrated.current = false;
-      setWorkspace(session);
-      setPendingPath("/setup");
-    } catch (err: any) {
-      setAuthError(err.message || "Could not create the workspace.");
-      setPasskeyFailed(true);
-    } finally {
+      await api("/api/session/reset", { method: "POST" });
+      clearWorkspace();
+      window.location.replace("/");
+    } catch {
       setBusy(null);
+      setToast({ kind: "err", text: "Could not sign out. Please try again." });
     }
-  };
-
-  const handlePracticeSignUp = async () => {
-    if (!displayName.trim()) {
-      setAuthError("Enter a business name.");
-      return;
-    }
-    await startFreshApiSession();
-    const session = createWorkspace({
-      name: displayName.trim(),
-      businessName: displayName.trim(),
-      practiceMode: true,
-    });
-    splitsHydrated.current = false;
-    setWorkspace(session);
-    setPendingPath("/setup");
-  };
-
-  const handleSignIn = async () => {
-    const existing = loadSavedWorkspace();
-    if (!existing) {
-      setAuthError("No saved workspace was found on this device. Create one to get started.");
-      return;
-    }
-    setAuthError(null);
-    setPasskeyFailed(false);
-    setBusy("Waiting for Face ID or fingerprint…");
-    try {
-      if (existing.practiceMode) {
-        throw new PasskeyError("This saved workspace uses practice mode. Continue with the practice-mode button.", "unavailable");
-      }
-      await verifyPasskey(existing.credentialIdHex);
-      saveWorkspace({ ...existing, passkeyEnabled: true });
-      splitsHydrated.current = false;
-      setWorkspace({ ...existing, passkeyEnabled: true });
-      setPendingPath(existing.setupComplete ? "/home" : "/setup");
-    } catch (err: any) {
-      setAuthError(err.message || "Could not sign in.");
-      setPasskeyFailed(true);
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const handlePracticeSignIn = () => {
-    const existing = loadSavedWorkspace();
-    if (!existing) {
-      setAuthError("No saved workspace was found on this device. Create one to get started.");
-      return;
-    }
-    saveWorkspace(existing);
-    splitsHydrated.current = false;
-    setWorkspace(existing);
-    setPendingPath(existing.setupComplete ? "/home" : "/setup");
-  };
-
-  const handleSignOut = () => {
-    clearWorkspace();
-    setWorkspace(null);
-    setAccountOpen(false);
-    setState(null);
-    setAuthError(null);
-    setCreatedInvoice(null);
-    setShowAuth(false);
-    splitsHydrated.current = false;
-    navigate("/");
   };
 
   const fillPracticeWallets = () => {
@@ -652,23 +518,6 @@ function MerchantApp({ path }: { path: string }) {
         });
         navigate("/home");
       }
-    });
-  };
-
-  const restoreSetup = () => {
-    if (!workspace) return;
-    runAction("Restoring setup…", async () => {
-      const data = await api("/api/workspace", {
-        method: "POST",
-        body: JSON.stringify({
-          businessName: workspace.businessName,
-          wallets: workspace.wallets,
-          shares: workspace.shares,
-        }),
-      });
-      setSessionExpired(false);
-      setShownRecoveryKey(data.recoveryKey || workspace.recoveryKey || "");
-      setToast({ kind: "ok", text: "Workspace setup restored." });
     });
   };
 
@@ -805,6 +654,8 @@ function MerchantApp({ path }: { path: string }) {
   const sendPayout = (row: RecurringPayout, confirmOverLimit = false) =>
     runAction(`Sending payout #${row.id}…`, async () => {
       try {
+        const { id, recipient, amount } = row;
+        await useDevicePasskey({ action: "payout", payout: { id, recipient, amount } });
         await api(`/api/recurring/${row.id}/execute`, {
           method: "POST",
           body: JSON.stringify({ confirmOverLimit }),
@@ -819,7 +670,7 @@ function MerchantApp({ path }: { path: string }) {
     if (Number(row.next_due_at) * 1000 > Date.now()) {
       setToast({
         kind: "err",
-        text: "This payout is not due yet. In practice mode you can simulate the due date first.",
+        text: "This payout is not due yet. In test mode you can simulate the due date first.",
       });
       return;
     }
@@ -831,15 +682,17 @@ function MerchantApp({ path }: { path: string }) {
       });
       return;
     }
-    const limit = xlmNumber(state?.spendingLimit);
-    if (limit && xlmNumber(row.amount) > limit) {
-      setConfirmPayout(row);
-      return;
-    }
-    sendPayout(row);
+    setConfirmPayout(row);
   };
 
   const goView = (next: ViewId) => {
+    setAccountOpen(false);
+    setQuery("");
+    if (next === "invoices") {
+      setInvoiceTab("invoices");
+      setInvoiceFilter("all");
+      setCreatingInvoice(false);
+    }
     setCreatedInvoice(null);
     setCreatedPayout(null);
     setSelectedInvoice(null);
@@ -856,12 +709,31 @@ function MerchantApp({ path }: { path: string }) {
     navigate("/invoices");
   };
 
-  const openAuth = (mode: "signup" | "signin") => {
-    setAuthMode(mode);
-    setAuthError(null);
-    setPasskeyFailed(false);
-    setShowAuth(true);
-    navigate("/");
+  const invoiceFor = (name: string) => {
+    setCustomer(name);
+    setLocalAmount("");
+    setCurrency("USD");
+    setMemoNote("");
+    setDueDate("");
+    setCustomSplit(false);
+    setInvoiceErrors({});
+    openNewInvoice();
+  };
+
+  const viewInvoice = (item: Invoice) => {
+    goView("invoices");
+    setSelectedInvoice(item);
+  };
+
+  const reviewDraft = () => {
+    setCustomer("Ada Obi");
+    setLocalAmount("120");
+    setCurrency("USD");
+    setMemoNote("Brand design");
+    setDueDate("");
+    setCustomSplit(false);
+    setInvoiceErrors({});
+    openNewInvoice();
   };
 
   const filteredInvoices = useMemo(() => {
@@ -892,250 +764,16 @@ function MerchantApp({ path }: { path: string }) {
     });
   }, [state, query, payoutFilter]);
 
-  const landing = (
-    <div className="stage public">
-      <div className="ambient" />
-      <header className="landing-bar glass">
-        <button className="brand-button" type="button" onClick={() => { setShowAuth(false); navigate("/"); }}>
-          <BrandMark />
-        </button>
-        <nav className="landing-links" aria-label="Landing sections">
-          <a href="#how">How it works</a>
-          <a href="#features">Features</a>
-          <a href="#benefits">Benefits</a>
-        </nav>
-        {workspace ? (
-          <button className="btn primary" type="button" onClick={() => navigate(workspace.setupComplete ? "/home" : "/setup")}>
-            Back to Dashboard
-          </button>
-        ) : showAuth ? (
-          <button className="btn ghost" type="button" onClick={() => setShowAuth(false)}>
-            Back
-          </button>
-        ) : (
-          <div className="btn-row">
-            <button className="btn ghost" type="button" onClick={() => openAuth("signin")}>
-              Sign In
-            </button>
-            <button className="btn primary" type="button" onClick={() => openAuth("signup")}>
-              Get Started
-            </button>
-          </div>
-        )}
-      </header>
-
-      {!showAuth || workspace ? (
-        <main className="landing">
-          <section className="hero">
-            <div className="hero-copy">
-              <h1>Get paid in XLM. Split every payment automatically.</h1>
-              <p className="lede">Customers pay and settle in XLM on Stellar.</p>
-              <div className="hero-actions">
-                {workspace ? (
-                  <button className="btn primary" type="button" onClick={() => navigate(workspace.setupComplete ? "/home" : "/setup")}>
-                    Back to Dashboard
-                  </button>
-                ) : (
-                  <>
-                    <button className="btn primary" type="button" onClick={() => openAuth("signup")}>
-                      Get Started
-                    </button>
-                    <button className="btn ghost" type="button" onClick={() => openAuth("signin")}>
-                      Sign In
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-            <aside className="hero-preview glass" aria-label="Example invoice and automatic split">
-              <p className="eyebrow">Example invoice</p>
-              <h2>Invoice #1042 · Ada</h2>
-              <p className="preview-amount">120.00 USD · 659.34 XLM</p>
-              <div className="split-bar" aria-label="Example split">
-                <i className="biz" style={{ width: "70%" }} />
-                <i className="tax" style={{ width: "20%" }} />
-                <i className="partner" style={{ width: "10%" }} />
-              </div>
-              <ul className="preview-split">
-                <li><span>Business 70%</span><b>461.54 XLM</b></li>
-                <li><span>Tax 20%</span><b>131.87 XLM</b></li>
-                <li><span>Partner 10%</span><b>65.93 XLM</b></li>
-              </ul>
-            </aside>
-          </section>
-
-          <section className="how-strip" id="how" aria-label="How Pay4All works">
-            <h2 className="section-title">How it works</h2>
-            <div className="flow-steps">
-              {[
-                ["1", "Create an invoice", "Add a customer and amount."],
-                ["2", "Customer pays XLM", "They settle the invoice in XLM."],
-                ["3", "Money splits automatically", "Each share goes to its wallet."],
-              ].map(([step, title, copy], index) => (
-                <article className="glass feature-card flow-card" key={step}>
-                  <span className="badge blue">{step}</span>
-                  <h3>{title}</h3>
-                  <p>{copy}</p>
-                  {index < 2 && <span className="flow-arrow" aria-hidden="true">→</span>}
-                </article>
-              ))}
-            </div>
-          </section>
-
-          <section className="feature-showcase" id="features">
-            <h2 className="section-title">What you get</h2>
-            <div className="feature-layout">
-              <article className="glass feature-card featured">
-                <h3>Automatic splits</h3>
-                <p>Paid invoices split across your wallets at once.</p>
-                <div className="split-bar" aria-label="Example 70 20 10 split">
-                  <i className="biz" style={{ width: "70%" }} />
-                  <i className="tax" style={{ width: "20%" }} />
-                  <i className="partner" style={{ width: "10%" }} />
-                </div>
-                <ul className="preview-split">
-                  <li><span>Business</span><b>70%</b></li>
-                  <li><span>Tax</span><b>20%</b></li>
-                  <li><span>Partner</span><b>10%</b></li>
-                </ul>
-              </article>
-              <div className="feature-stack">
-                <article className="glass feature-card">
-                  <h3>Price protection</h3>
-                  <p>Three live prices are checked before money moves.</p>
-                </article>
-                <article className="glass feature-card">
-                  <h3>Face ID</h3>
-                  <p>Open your workspace with Face ID or fingerprint.</p>
-                </article>
-                <article className="glass feature-card">
-                  <h3>Emergency freeze</h3>
-                  <p>Pause payouts if a device goes missing.</p>
-                </article>
-              </div>
-            </div>
-          </section>
-
-          <section className="benefit-grid" id="benefits">
-            <h2 className="section-title">Merchants and customers</h2>
-            <article className="glass feature-card">
-              <h3>Merchants</h3>
-              <ul className="plain-list">
-                <li>Private invoice checkout links</li>
-                <li>Split each payment automatically</li>
-                <li>Scheduled vault payout plans</li>
-              </ul>
-            </article>
-            <article className="glass feature-card">
-              <h3>Customers</h3>
-              <ul className="plain-list">
-                <li>Clear local and XLM totals</li>
-                <li>Pay and settle on Stellar</li>
-                <li>Save or print receipts</li>
-              </ul>
-            </article>
-          </section>
-
-          <section className="cta-strip glass">
-            <h2>Ready to send your first invoice?</h2>
-            {workspace ? (
-              <button className="btn primary" type="button" onClick={() => navigate(workspace.setupComplete ? "/home" : "/setup")}>
-                Back to Dashboard
-              </button>
-            ) : (
-              <button className="btn primary" type="button" onClick={() => openAuth("signup")}>
-                Get Started
-              </button>
-            )}
-          </section>
-        </main>
-      ) : (
-        <div className="auth-wrap">
-          <form
-            className="glass auth-card"
-            noValidate
-            onSubmit={
-              authMode === "signup"
-                ? handleSignUp
-                : (e) => {
-                    e.preventDefault();
-                    handleSignIn();
-                  }
-            }
-          >
-            <p className="promise">
-              {canUsePasskey === false ? "No passwords. Practice mode is available on this device." : "No passwords. Just Face ID or fingerprint."}
-            </p>
-            <h1>{authMode === "signup" ? "Create your workspace" : "Welcome back"}</h1>
-            <p className="lede">
-              {canUsePasskey === false
-                ? authMode === "signup"
-                  ? "Enter your business name, then continue in practice mode on this device."
-                  : "Open the workspace saved on this device in practice mode."
-                : authMode === "signup"
-                  ? "Enter your business name, then continue with Face ID or fingerprint."
-                  : "Use Face ID or fingerprint to open the workspace saved on this device."}
-            </p>
-            {authMode === "signup" && (
-              <label>
-                Business name
-                <input
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Your business name"
-                  maxLength={80}
-                />
-              </label>
-            )}
-            {authError && <div className="inline-error">{authError}</div>}
-            {busy && <p className="hint">{busy}</p>}
-            {canUsePasskey === null && <p className="hint">Checking whether this device can use Face ID or fingerprint…</p>}
-            {canUsePasskey && !passkeyFailed ? (
-              <button className="btn primary" type="submit" disabled={!!busy}>
-                {authMode === "signup" ? "Continue with Face ID / fingerprint" : "Sign in with Face ID / fingerprint"}
-              </button>
-            ) : canUsePasskey === false || passkeyFailed ? (
-              <>
-                {canUsePasskey === false && (
-                  <p className="hint">
-                    Face ID or fingerprint is not available on this device or browser. You can continue in practice mode
-                    instead.
-                  </p>
-                )}
-                {passkeyFailed && canUsePasskey && (
-                  <button className="btn primary" type="submit" disabled={!!busy}>
-                    Try again
-                  </button>
-                )}
-                <button
-                  className="btn ghost"
-                  type="button"
-                  disabled={!!busy}
-                  onClick={authMode === "signup" ? handlePracticeSignUp : handlePracticeSignIn}
-                >
-                  Continue in practice mode
-                </button>
-                <p className="hint">
-                  Practice mode saves this workspace on this device and uses test money. No real funds move.
-                </p>
-              </>
-            ) : null}
-            {canUsePasskey && saved?.practiceMode && authMode === "signin" && !passkeyFailed && (
-              <button className="btn ghost" type="button" onClick={handlePracticeSignIn}>
-                Sign in with practice mode
-              </button>
-            )}
-            <button className="text-link" type="button" onClick={() => openAuth(authMode === "signup" ? "signin" : "signup")}>
-              {authMode === "signup" ? "Already have a workspace? Sign in" : "Need a workspace? Create one"}
-            </button>
-            {saved && authMode === "signin" && <p className="hint">Saved workspace: {saved.businessName}</p>}
-          </form>
-        </div>
-      )}
-    </div>
-  );
-
-  if (!workspace || route.name === "landing") return landing;
+  if (!workspace || route.name === "landing") {
+    return <Welcome workspace={workspace} onOpen={next => {
+      if (!workspace) {
+        saveWorkspace(next);
+        splitsHydrated.current = false;
+        setWorkspace(next);
+      }
+      setPendingPath(next.setupComplete ? "/home" : "/setup");
+    }}/>;
+  }
 
   if (!state) {
     return (
@@ -1158,7 +796,7 @@ function MerchantApp({ path }: { path: string }) {
   const xlmUsd = state.quotes?.xlmUsd || price14ToUsd(state.oracleHealth.median_price);
   const protectionOk = state.oracleHealth.healthy && !state.status.circuit_broken;
   const frozen = state.status.frozen;
-  const practice = workspace.practiceMode || state.mode === "sandbox";
+  const practice = state.mode === "sandbox";
   const recoveryKey = shownRecoveryKey || workspace.recoveryKey || "";
   const setupSharesValid = sharesAreValid(mainPct, taxPct, partnerPct);
 
@@ -1168,20 +806,15 @@ function MerchantApp({ path }: { path: string }) {
         <div className="ambient" />
         <header className="landing-bar glass">
           <button className="brand-button" type="button" onClick={() => navigate("/")}>
-            <BrandMark />
+            <Wordmark />
           </button>
-          <span className="chip warn">{practice ? PRACTICE_BADGE : "Setup"}</span>
+          <span className="chip warn">{practice ? TEST_BADGE : "Setup"}</span>
         </header>
         <div className="auth-wrap">
           <form className="glass auth-card setup-card" noValidate onSubmit={saveSetup}>
             <p className="eyebrow">First-time setup</p>
             <h1>Set up {workspace.businessName}</h1>
             <p className="lede">Add the wallets that should receive each payment, then choose how the money is shared.</p>
-            {sessionExpired && (
-              <button className="btn ghost" type="button" onClick={restoreSetup}>
-                Restore setup
-              </button>
-            )}
             <label>
               Business name
               <input value={setupName} maxLength={80} onChange={(e) => setSetupName(e.target.value)} />
@@ -1217,9 +850,7 @@ function MerchantApp({ path }: { path: string }) {
               />
               {setupErrors.partner && <span className="inline-error">{setupErrors.partner}</span>}
             </label>
-            <button className="btn ghost" type="button" onClick={fillPracticeWallets}>
-              Use practice wallets
-            </button>
+            {practice && <button className="btn ghost" type="button" onClick={fillPracticeWallets}>Use test wallets</button>}
             <div className="btn-row">
               {PRESETS.map((preset) => (
                 <button
@@ -1262,77 +893,40 @@ function MerchantApp({ path }: { path: string }) {
     );
   }
 
-  const moneyIn = xlmNumber(state.status.total_settled_volume);
-  const moneyOut = state.recurring.reduce((sum, row) => sum + xlmNumber(row.amount) * row.executions, 0);
-  const pendingCount = state.invoices.filter((inv) => !inv.paid && inv.status !== "voided" && inv.status !== "refunded").length;
-  const scheduledCount = state.recurring.filter((row) => row.active).length;
   const previewAmount = Number(localAmount) || 0;
   const previewMain = customSplit ? Number(invMain) || 0 : Number(mainPct) || 0;
   const previewTax = customSplit ? Number(invTax) || 0 : Number(taxPct) || 0;
   const previewPartner = customSplit ? Number(invPartner) || 0 : Number(partnerPct) || 0;
 
   return (
-    <div className="stage">
+    <div className="stage merchant">
       <div className="ambient" />
-      <aside className="sidebar glass" aria-label="Workspace">
-        <button className="brand-button" type="button" onClick={() => navigate("/")} aria-label="Pay4All landing page">
-          <BrandMark />
-        </button>
-        <nav className="sidebar-nav">
-          {NAV.map((item) => (
-            <button
-              key={item.id}
-              className={`side-btn ${view === item.id ? "active" : ""}`}
-              onClick={() => goView(item.id)}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </button>
-          ))}
-        </nav>
-        <div className="sidebar-foot">
-          <span className={`chip ${practice ? "warn" : "ok"}`}>{practice ? PRACTICE_BADGE : "Live workspace"}</span>
-          <button className="text-link" type="button" onClick={() => navigate("/")}>
-            Landing Page
-          </button>
-        </div>
-      </aside>
-
       <div className="shell">
-        <header className="topbar glass">
-          <button className="brand-button mobile-brand" type="button" onClick={() => navigate("/")}>
-            <BrandMark compact />
-          </button>
-          <div className="page-title">
-            <strong>{PAGE_TITLES[view]}</strong>
-            <span>{workspace.businessName}</span>
-          </div>
-          <label className="search">
-            <IconSearch size={16} />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search invoices, payouts, or wallets…"
-              maxLength={80}
-            />
-          </label>
-          <button className="btn primary new-invoice-btn" type="button" onClick={openNewInvoice}>
-            + New Invoice
-          </button>
+        <header className="workspace-header">
+          <button className="brand-button" onClick={() => navigate("/")} aria-label="Pay4All landing page"><Wordmark/></button>
+          <nav className="workspace-tabs" aria-label="Workspace">
+            {NAV.map(item => (
+              <button key={item.id} aria-current={view === item.id ? "page" : undefined} onClick={() => goView(item.id)}>
+                {item.id === "home" ? "Overview" : item.id === "wallets" ? "Wallets & splits" : item.label}
+              </button>
+            ))}
+          </nav>
           <div className="status-pills">
-            {practice && <span className="chip warn">{PRACTICE_BADGE}</span>}
+            {practice && <span className="chip warn">{TEST_BADGE}</span>}
             {frozen && <span className="chip bad">Frozen</span>}
             {!protectionOk && <span className="chip warn">Payments paused</span>}
           </div>
           <div className="account" ref={accountRef}>
             <button className="account-pill" onClick={() => setAccountOpen((v) => !v)} aria-label="Account">
               <span className="avatar">{workspace.businessName.slice(0, 1).toUpperCase()}</span>
-              <span className="account-meta">
-                <em>{workspace.passkeyEnabled ? "Face ID on" : "Account"}</em>
-              </span>
+
             </button>
             {accountOpen && (
               <div className="glass account-menu">
+                <button type="button" onClick={() => { goView("invoices"); setInvoiceTab("links"); }}>
+                  <IconInvoice size={16}/> Payment links
+                </button>
+                <button type="button" onClick={() => goView("safety")}><IconShield size={16}/> Security</button>
                 <button type="button" onClick={() => { goView("settings"); setAccountOpen(false); }}>
                   <IconSettings size={16} /> Settings
                 </button>
@@ -1342,109 +936,24 @@ function MerchantApp({ path }: { path: string }) {
           </div>
         </header>
 
-        {sessionExpired && (
-          <div className="toast glass warn floating-toast">
-            <span>This workspace session expired. Restore setup to keep using your saved wallets.</span>
-            <button className="btn ghost" type="button" onClick={restoreSetup}>Restore setup</button>
-          </div>
-        )}
-
         <div className="canvas">
-          <main className="glass window">
-            {view === "home" && (
-              <>
-                <div className="kpi-strip">
-                  <article className="inset kpi-card">
-                    <span>Received</span>
-                    <strong>{fmtXlm(state.status.total_settled_volume)}</strong>
-                  </article>
-                  <article className="inset kpi-card">
-                    <span>Pending Invoices</span>
-                    <strong>{pendingCount}</strong>
-                  </article>
-                  <article className="inset kpi-card">
-                    <span>Split Vaults</span>
-                    <strong>3</strong>
-                  </article>
-                  <article className="inset kpi-card">
-                    <span>Scheduled Payouts</span>
-                    <strong>{scheduledCount}</strong>
-                  </article>
-                </div>
-                <section className="home-layout">
-                  <div className="home-main">
-                    <section className="inset">
-                      <h2>Split allocation</h2>
-                      {moneyIn === 0 && moneyOut === 0 ? (
-                        <p className="lede">No money has moved yet. Create an invoice to start receiving XLM.</p>
-                      ) : (
-                        <>
-                          <div className="split-bar" aria-label="Business Tax Partner split">
-                            <i className="biz" style={{ width: `${sharePct(state.splitRules[0]?.bps, 7000)}%` }} />
-                            <i className="tax" style={{ width: `${sharePct(state.splitRules[1]?.bps, 2000)}%` }} />
-                            <i className="partner" style={{ width: `${sharePct(state.splitRules[2]?.bps, 1000)}%` }} />
-                          </div>
-                          <p className="lede">
-                            Business {fmtXlm(state.balances.main)} · Tax {fmtXlm(state.balances.tax)} · Partner {fmtXlm(state.balances.partner)}
-                          </p>
-                          <p className="lede">
-                            Money in {fmtXlm(state.status.total_settled_volume)} · Money out {moneyOut.toLocaleString(undefined, { maximumFractionDigits: 2 })} XLM
-                          </p>
-                        </>
-                      )}
-                    </section>
-                    <section className="inset">
-                      <h2>Recent activity</h2>
-                      {activity.length === 0 && <p className="lede">No activity yet.</p>}
-                      {activity.slice(0, 6).map((item) => (
-                        <div className="activity-row" key={item.id}>
-                          <strong>{item.title}</strong>
-                          <span>{item.detail}</span>
-                        </div>
-                      ))}
-                    </section>
-                  </div>
-                  <div className="home-side">
-                    <section className="inset">
-                      <h2>Wallet balances</h2>
-                      {[
-                        ["Business", state.accounts.mainWallet, state.balances.main],
-                        ["Tax", state.accounts.taxWallet, state.balances.tax],
-                        ["Partner", state.accounts.partnerWallet, state.balances.partner],
-                        ["Payout Vault", "", state.balances.vault || state.balances.routerReserve],
-                      ].map(([title, address, value]) => (
-                        <div className="wallet-row" key={title}>
-                          <div>
-                            <strong>{title}</strong>
-                            <span>{fmtXlm(value)}</span>
-                            {address ? <em className="mono">{short(address)}</em> : null}
-                          </div>
-                          {address ? (
-                            <button className="btn ghost" type="button" onClick={() => copyText(address, `${title} wallet copied.`)}>
-                              Copy
-                            </button>
-                          ) : null}
-                        </div>
-                      ))}
-                    </section>
-                    <section className="inset">
-                      <h2>Quick actions</h2>
-                      <div className="stack-actions">
-                        <button className="btn primary" type="button" onClick={openNewInvoice}>
-                          + New Invoice
-                        </button>
-                        <button className="btn ghost" type="button" onClick={() => { setCreatingPayout(true); goView("payouts"); }}>
-                          Schedule payout
-                        </button>
-                        <button className="btn ghost" type="button" onClick={() => goView("safety")}>
-                          Open Safety
-                        </button>
-                      </div>
-                    </section>
-                  </div>
-                </section>
-              </>
+          <main className="window">
+            {(view === "home" || view === "customers" || view === "wallets") && (
+              <div className="panel-heading workspace-title">
+                <h1>{view === "home" ? workspace.businessName : view === "customers" ? "Customers" : "Wallets & splits"}</h1>
+                {view !== "wallets" && (view !== "home" || state.invoices.length > 0) &&
+                  <button className="btn primary" onClick={() => invoiceFor("")}>+ New invoice</button>}
+              </div>
             )}
+            {(view === "customers" || (view === "payouts" && !createdPayout && !creatingPayout) ||
+              (view === "invoices" && invoiceTab === "invoices" && !selectedInvoice && !createdInvoice && !creatingInvoice)) &&
+              <label className="search workspace-search">
+                <IconSearch size={16}/>
+                <input value={query} onChange={e => setQuery(e.target.value)} aria-label={`Search ${view}`} placeholder={`Search ${view}…`} maxLength={80}/>
+              </label>}
+            {view === "home" && <Overview state={state} go={goView} open={viewInvoice} draft={reviewDraft} blank={() => invoiceFor("")} copy={copyText}/>}
+            {view === "wallets" && <Wallets state={state} details edit={() => goView("settings")} copy={copyText}/>}
+            {view === "customers" && <Customers invoices={state.invoices} query={query} open={viewInvoice} create={invoiceFor}/>}
 
             {view === "invoices" && createdInvoice && (
               <>
@@ -1529,6 +1038,8 @@ function MerchantApp({ path }: { path: string }) {
                   <div className="btn-row">
                     <button className={`btn ${invoiceTab === "invoices" ? "primary" : "ghost"}`} type="button" onClick={() => setInvoiceTab("invoices")}>Invoices</button>
                     <button className={`btn ${invoiceTab === "links" ? "primary" : "ghost"}`} type="button" onClick={() => setInvoiceTab("links")}>Payment Links</button>
+                    {invoiceTab === "invoices" && !creatingInvoice &&
+                      <button className="btn primary" onClick={() => invoiceFor("")}>+ New invoice</button>}
                     {invoiceTab === "invoices" && creatingInvoice && (
                       <button className="btn ghost" type="button" onClick={() => setCreatingInvoice(false)}>
                         Close form
@@ -1712,7 +1223,7 @@ function MerchantApp({ path }: { path: string }) {
                   <article className="row-card">
                     <div>
                       <strong>Next due date</strong>
-                      <span>Send now waits until this date unless you simulate it in practice mode</span>
+                      <span>Send now waits until this date unless you simulate it in test mode</span>
                     </div>
                     <b>{createdPayout.next_due_at ? new Date(Number(createdPayout.next_due_at) * 1000).toLocaleString() : "Not set"}</b>
                   </article>
@@ -1857,7 +1368,7 @@ function MerchantApp({ path }: { path: string }) {
                           {practice && row.active && (
                             <button className="btn ghost" type="button" onClick={() => runAction("Simulating due date…", async () => {
                               await api(`/api/recurring/${row.id}/simulate-due`, { method: "POST" });
-                              setToast({ kind: "ok", text: "Due date simulated. This is a practice helper, not a real calendar change." });
+                              setToast({ kind: "ok", text: "Due date simulated. This is a test-only change." });
                             })}>Simulate due date</button>
                           )}
                           <button className="btn primary" disabled={!!busy || !row.active || row.paused || frozen} onClick={() => handleSendPayout(row)}>
@@ -1932,7 +1443,7 @@ function MerchantApp({ path }: { path: string }) {
                   <div className="settings-row">
                     <div>
                       <strong>Test a bad price</strong>
-                      <span>Pause checkout with a practice price mismatch.</span>
+                      <span>Pause checkout with a test price mismatch.</span>
                     </div>
                     <button className="btn ghost" type="button" disabled={!!busy} onClick={() => runAction("Testing a bad price…", async () => {
                       await api("/api/oracles/simulate-bad", { method: "POST" });
@@ -1954,16 +1465,10 @@ function MerchantApp({ path }: { path: string }) {
                   <h2>Sign-in</h2>
                   <div className="settings-row">
                     <div>
-                      <strong>Face ID / fingerprint</strong>
-                      {workspace.practiceMode || !workspace.passkeyEnabled ? (
-                        <span>Practice mode is on. Face ID is not required, and this workspace stays saved on this device with test money.</span>
-                      ) : (
-                        <span className="face-status"><IconFace size={18} /> Face ID is on for this workspace.</span>
-                      )}
+                      <strong>Face ID &amp; passkeys</strong>
+                      <span className="face-status"><IconFace size={18} /> Use your passkey to sign in and approve payouts.</span>
                     </div>
-                    <span className={`chip ${workspace.passkeyEnabled ? "ok" : "warn"}`}>
-                      {workspace.passkeyEnabled ? "On" : "Practice"}
-                    </span>
+                    <span className="chip ok">On</span>
                   </div>
                 </section>
                 <section className="settings-group">
@@ -1971,7 +1476,7 @@ function MerchantApp({ path }: { path: string }) {
                   <div className="settings-row">
                     <div>
                       <strong>Offline recovery key</strong>
-                      <span>Save this offline. You will need it if this device is lost.</span>
+                      <span>Save this offline. You’ll need it to lift an emergency freeze.</span>
                       <p className="mono">{revealRecovery ? recoveryKey || "Save workspace setup to create a recovery key." : "••••-••••-••••-••••"}</p>
                     </div>
                     <div className="btn-row">
@@ -2039,7 +1544,7 @@ function MerchantApp({ path }: { path: string }) {
                   {setupErrors.tax && <span className="inline-error">{setupErrors.tax}</span>}
                   <label>Partner wallet<input value={setupPartner} maxLength={56} onChange={(e) => setSetupPartner(e.target.value)} placeholder="Stellar address starting with G" disabled={frozen} /></label>
                   {setupErrors.partner && <span className="inline-error">{setupErrors.partner}</span>}
-                  <button className="btn ghost" type="button" onClick={fillPracticeWallets} disabled={frozen}>Use practice wallets</button>
+                  {practice && <button className="btn ghost" type="button" onClick={fillPracticeWallets} disabled={frozen}>Use test wallets</button>}
                   <div className="btn-row">
                     {PRESETS.map((preset) => (
                       <button className={`btn ${selectedPreset?.id === preset.id ? "primary" : "ghost"}`} type="button" key={preset.id} onClick={() => applyPreset(preset)} disabled={frozen}>{preset.label}</button>
@@ -2131,7 +1636,7 @@ function MerchantApp({ path }: { path: string }) {
             <div className="btn-row">
               <button className="btn ghost" type="button" onClick={() => setFreezeOpen(false)}>Cancel</button>
               <button className="btn danger" type="button" disabled={!!busy} onClick={() => runAction("Turning on emergency freeze…", async () => {
-                await confirmPasskey();
+                await useDevicePasskey({ action: "freeze" });
                 await api("/api/guardian/freeze", { method: "POST", body: JSON.stringify({ reason: "LOSTKEY" }) });
                 setFreezeOpen(false);
                 setToast({ kind: "warn", text: "Emergency freeze is on. Payouts and settings are paused." });
@@ -2145,7 +1650,7 @@ function MerchantApp({ path }: { path: string }) {
         <div className="modal-backdrop">
           <div className="glass modal">
             <h2>Recover this account</h2>
-            <p className="lede">Enter the recovery key you saved offline. This is how you recover if the original phone is gone.</p>
+            <p className="lede">Enter the recovery key you saved offline. This lifts the freeze on your workspace.</p>
             <label>
               Recovery key
               <input value={recoveryInput} onChange={(e) => setRecoveryInput(e.target.value)} placeholder="P4A-XXXX-XXXX-XXXX" maxLength={32} />
@@ -2154,14 +1659,6 @@ function MerchantApp({ path }: { path: string }) {
               <button className="btn ghost" type="button" onClick={() => setRecoverOpen(false)}>Cancel</button>
               <button className="btn primary" type="button" disabled={!!busy} onClick={() => runAction("Recovering account…", async () => {
                 await api("/api/guardian/recover", { method: "POST", body: JSON.stringify({ recoveryKey: recoveryInput }) });
-                if (canUsePasskey && !workspace.practiceMode) {
-                  try {
-                    const passkey = await createDevicePasskey(workspace.businessName);
-                    await verifyPasskey(passkey.credentialIdHex);
-                  } catch {
-                    /* optional new passkey */
-                  }
-                }
                 setRecoverOpen(false);
                 setRecoveryInput("");
                 setToast({ kind: "ok", text: "Account recovered. Payouts and settings are open again." });
@@ -2174,13 +1671,19 @@ function MerchantApp({ path }: { path: string }) {
       {confirmPayout && (
         <div className="modal-backdrop">
           <div className="glass modal">
-            <h2>Confirm this larger payout?</h2>
-            <p className="lede">
-              {fmtXlm(confirmPayout.amount)} is above your {xlmNumber(state.spendingLimit)} XLM single-payout limit.
-            </p>
+            <h2>Review payout</h2>
+            <p className="lede">{confirmPayout.label}</p>
+            <h3>{fmtXlm(confirmPayout.amount)}</h3>
+            <p>Recipient wallet</p>
+            <code className="mono" style={{ overflowWrap: "anywhere" }}>{confirmPayout.recipient}</code>
+            {xlmNumber(state.spendingLimit) > 0 && xlmNumber(confirmPayout.amount) > xlmNumber(state.spendingLimit) &&
+              <p className="inline-error">This exceeds your {xlmNumber(state.spendingLimit)} XLM single-payout limit.</p>}
             <div className="btn-row">
-              <button className="btn ghost" type="button" onClick={() => setConfirmPayout(null)}>Cancel</button>
-              <button className="btn primary" type="button" onClick={() => sendPayout(confirmPayout, true)}>Confirm and send</button>
+              <button className="btn ghost" disabled={!!busy} onClick={() => setConfirmPayout(null)}>Cancel</button>
+              <button className="btn primary" disabled={!!busy} onClick={() => sendPayout(confirmPayout,
+                xlmNumber(state.spendingLimit) > 0 && xlmNumber(confirmPayout.amount) > xlmNumber(state.spendingLimit))}>
+                Approve with passkey
+              </button>
             </div>
           </div>
         </div>

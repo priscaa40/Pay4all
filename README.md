@@ -28,17 +28,17 @@ Pay4All puts those pieces in one Protocol 30 router and a Passkey-ready workspac
 
 ## The Workspace
 
-The merchant app uses a desktop sidebar and a mobile bottom tab bar for **Home**, **Invoices**, **Payouts**, **Safety**, and **Settings**. Each screen has its own URL. The UI is a dark smoked Liquid Glass layout with charcoal translucent panels, white text, and thin hairline rims.
+The dashboard has five views on desktop and mobile. **Overview** shows income and recent invoices. **Invoices**, **Customers**, **Wallets & splits** and **Payouts** cover the main payment flow. Open the account menu for payment links, security, settings and sign-out.
 
-- **Passkey / Face ID sign-in**: create or reopen a workspace with Face ID or a fingerprint. No password.
-- **Four business wallets**: **Business**, **Tax**, **Partner**, and **Payout Vault**. Home and Settings show these balances and recent cash flow.
+- **Passkey sign-in** lets a business owner create or reopen a workspace using Face ID, a fingerprint, or the device screen lock. The device handles verification.
+- **Wallets & splits** shows balances and shares for Business, Tax and Partner, plus the separate Payout Vault.
 - **Invoices**: create a request in **USD**, **GBP**, **EUR**, or **NGN**. Pay4All converts the local amount to XLM at the live median price. Optional due dates, notes, saved customers, and a custom split for that invoice.
 - **Private Customer Checkout**: each invoice or reusable payment link opens `/pay/<token>` with a scannable SVG QR code, local currency plus live XLM, **Connect Wallet**, then **Approve & Pay**. After payment, the customer can print or save a receipt.
 - **Payment links**: reusable checkout links for a named offer, with a payment count.
 - **Invoice actions**: copy a checkout link or reminder, cancel / void an unpaid invoice, or refund a paid invoice.
 - **CSV Tax & Payment Report**: export invoices, payouts, and wallet activity from Settings.
 - **Payouts**: schedule a payout, save contacts, transfer from Business to the Payout Vault, pause, edit, or cancel a schedule, and send when the payout is due.
-- **Payout spending limit**: Safety stores a max single-payout limit. Sending above that limit asks for confirmation.
+- **Payout spending limit**: Every payout requires fresh passkey approval. The review flags amounts over your configured limit.
 - **Emergency Freeze + offline Recovery Key**: freeze pauses payouts and settings while customers can still pay invoices. Recover with the saved recovery key.
 
 ---
@@ -86,7 +86,7 @@ npm install && npm run build && npm start
 
 Open **http://localhost:3000**. The production server serves the built workspace and `/api/*` together. It reads live Stellar Testnet state from `https://soroban-testnet.stellar.org` using the public IDs in `deployments/testnet.json`.
 
-If write keys are not configured, the workspace runs in **Practice mode**. Actions use test money, persist with the workspace, and do not move Testnet funds.
+If write keys are not configured, the workspace runs in **Test mode**. Actions use test money, persist with the workspace, and do not move Testnet funds.
 
 ### Local development
 
@@ -116,13 +116,14 @@ Copy [`.env.example`](./.env.example) to `.env` only when you need live Testnet 
 | `MAIN_WALLET_PUBLIC` | Public Business wallet address |
 | `TAX_WALLET_PUBLIC` | Public Tax wallet address |
 | `PARTNER_WALLET_PUBLIC` | Public Partner wallet address |
-| `CONTRACTOR_WALLET_PUBLIC` | Public payout recipient address used by practice helpers |
+| `CONTRACTOR_WALLET_PUBLIC` | Public test payout recipient address |
 | `PQ_GUARDIAN_SECRET_HEX` | ML-DSA-44 guardian secret used for live freeze and recovery |
 | `PQ_GUARDIAN_PUBLIC_HEX` | ML-DSA-44 guardian public key |
 | `PAY4ALL_OWNER_PASSKEY_HEX` | Uncompressed P-256 owner passkey that must sign live-write challenges |
 | `PAY4ALL_OWNER_EMAIL` | Verified owner email required for live writes on a hosted app |
 | `PAY4ALL_OWNER_USER_ID` | Verified owner user id required for live writes on a hosted app |
-| `PAY4ALL_STORE_PATH` | Disk path for persisted practice workspaces |
+| `PAY4ALL_STORE_PATH` | Disk path for persisted test workspaces |
+| `PAY4ALL_ORIGIN` | Optional exact HTTPS origin of the app, including a non-default port if needed |
 
 Never commit `.env` or any Stellar secret key (`S...`) or ML-DSA private key.
 
@@ -152,7 +153,7 @@ Pay4all/
 │   └── price_feed/          # SEP-40 compatible price feed contract (deployed x3 as independent feeds)
 ├── server/
 │   ├── stellar.ts           # Shared Protocol 30 SDK helper (W... MuxedContract encoding, Fee-Bump sponsorship, FIPS 204 ML-DSA-44)
-│   ├── sandbox.ts           # Practice-mode workspace, checkout, vault, refunds, and recovery
+│   ├── sandbox.ts           # Test-mode workspace, checkout, vault, refunds, and recovery
 │   └── index.ts             # Express API, session binding, and Testnet Fee-Bump sponsor relayer
 ├── web/                     # Vite + React + TypeScript workspace with Face ID / Passkey sign-in
 ├── scripts/
@@ -166,7 +167,7 @@ Pay4all/
 
 ---
 
-## Testnet & Practice Mode
+## Testnet & Test Mode
 
 Pay4All talks to **Stellar Protocol 30 Testnet**. The following behavior is implemented in the deployed Soroban contracts and verified by the transactions above:
 
@@ -178,14 +179,18 @@ Pay4All talks to **Stellar Protocol 30 Testnet**. The following behavior is impl
 - Stellar **Fee-Bump Transactions** (`TransactionBuilder.buildFeeBumpTransaction`) that sponsor Testnet network fees.
 - On-chain WebAuthn `secp256r1` Passkey public key registration and native `env.crypto().secp256r1_verify`.
 
-When `OWNER_SECRET`, `SPONSOR_SECRET`, `PAYER_SECRET`, and `PAY4ALL_OWNER_PASSKEY_HEX` are not all set, the app stays in **Practice mode**. Practice mode is for safe local and public testing:
+If any of `OWNER_SECRET`, `SPONSOR_SECRET`, `PAYER_SECRET` or `PAY4ALL_OWNER_PASSKEY_HEX` are missing, the public app uses **Test mode**. Passkey registration and sign-in use WebAuthn with user verification required. Invoice payments and balances in this mode are simulated.
 
-- The workspace uses test money. Customer checkout can connect a practice wallet, then **Approve & Pay**.
-- Workspace state, invoices, payment links, payouts, and activity persist across reloads.
-- No Testnet funds move.
-- If the browser has no Face ID or fingerprint authenticator, sign-in offers **Continue in practice mode**. Passkeys themselves are WebAuthn `secp256r1` (P-256) credentials.
+### Try the merchant flow
 
-The three Testnet price feeds implement SEP-40 `lastprice()` and remain admin-updatable. Safety can raise Feed #3 by 25% with **Test a bad price**, which trips the real on-chain circuit breaker when live writes are enabled, then restore the feed and resume payments. In Practice mode the same controls pause and restore checkout with test prices.
+1. On HTTPS or localhost, select **Get started with Face ID**. Keep or edit the sample business name and create a passkey. Each new registration creates a separate workspace with three test wallets and a 70/20/10 split.
+2. Review the editable draft, create the invoice and open its checkout link. The public checkout works without a merchant account. Approve a test payment and check the receipt, then check the three balances on the dashboard.
+3. Sign out, then sign in using the same passkey on the same site. Pay4All looks up the workspace by its registered credential. Clearing browser storage does not delete the server copy.
+4. Create a payout schedule, simulate its due date and select **Send now**. Confirm the amount and recipient with your passkey. An approval works once for the reviewed payout and expires after one minute.
+
+The server stores passkey public keys with the test workspaces. Browser sessions last up to 12 hours and expire on server restart. Use a single server instance with persistent storage for `PAY4ALL_STORE_PATH` if you need accounts to survive a redeploy. The default file under `/tmp` is temporary. Legacy workspaces created without a passkey cannot use passkey sign-in.
+
+The three Testnet price feeds implement SEP-40 `lastprice()` and remain admin-updatable. Safety can raise Feed #3 by 25% with **Test a bad price**, which trips the real on-chain circuit breaker when live writes are enabled, then restore the feed and resume payments. In test mode the same controls pause and restore checkout with test prices.
 
 Live Testnet writes, when configured, also require the configured app owner. Public checkout cannot authorize a live payment.
 

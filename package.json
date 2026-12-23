@@ -26,6 +26,7 @@
   },
   "dependencies": {
     "@noble/post-quantum": "^0.8.0",
+    "@simplewebauthn/server": "^13.3.3",
     "@stellar/stellar-sdk": "^17.5.0",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",

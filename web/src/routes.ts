@@ -7,7 +7,7 @@ export type AppRoute =
   | { name: "pay"; token: string }
   | { name: "unknown" };
 
-const VIEWS: ViewId[] = ["home", "invoices", "payouts", "safety", "settings"];
+const VIEWS: ViewId[] = ["home", "invoices", "customers", "wallets", "payouts", "safety", "settings"];
 
 export function parsePath(pathname: string): AppRoute {
   const path = pathname.replace(/\/+$/, "") || "/";

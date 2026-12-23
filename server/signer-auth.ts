@@ -104,3 +104,7 @@ export function hasLiveProof(token: string | undefined): boolean {
   }
   return true;
 }
+
+export function revokeProof(token: string | undefined) {
+  if (token) proofs.delete(token);
+}

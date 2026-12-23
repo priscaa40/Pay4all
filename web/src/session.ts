@@ -1,120 +1,36 @@
-import type { WorkspaceSession, WorkspaceWallets } from "./types";
+import type { WorkspaceSession } from "./types";
 
 const WORKSPACE_KEY = "pay4all-workspace";
-const SAVED_KEY = "pay4all-saved-workspace";
-const API_SESSION_KEY = "pay4all-session";
 const PROOF_KEY = "pay4all-proof";
 
-const emptyWallets = (): WorkspaceWallets => ({ main: "", tax: "", partner: "" });
-
-export function getApiSessionId(): string {
-  try {
-    const existing = localStorage.getItem(API_SESSION_KEY) || sessionStorage.getItem(API_SESSION_KEY);
-    if (existing) {
-      localStorage.setItem(API_SESSION_KEY, existing);
-      return existing;
-    }
-    const created = crypto.randomUUID();
-    localStorage.setItem(API_SESSION_KEY, created);
-    return created;
-  } catch {
-    return "browser-session";
-  }
-}
-
+// A cache for the active tab only. The server authorizes every merchant request.
 export function saveProof(token: string) {
-  try {
-    localStorage.setItem(PROOF_KEY, token);
-  } catch {
-    /* ignore */
-  }
+  sessionStorage.setItem(PROOF_KEY, token);
 }
 
 export function loadProof(): string {
-  try {
-    return localStorage.getItem(PROOF_KEY) || "";
-  } catch {
-    return "";
-  }
-}
-
-export function clearProof() {
-  try {
-    localStorage.removeItem(PROOF_KEY);
-  } catch {
-    /* ignore */
-  }
+  return sessionStorage.getItem(PROOF_KEY) || "";
 }
 
 export function loadWorkspace(): WorkspaceSession | null {
   try {
-    const raw = localStorage.getItem(WORKSPACE_KEY);
-    return raw ? normalizeWorkspace(JSON.parse(raw) as WorkspaceSession) : null;
+    const raw = sessionStorage.getItem(WORKSPACE_KEY);
+    return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
-}
-
-export function loadSavedWorkspace(): WorkspaceSession | null {
-  try {
-    const raw = localStorage.getItem(SAVED_KEY);
-    return raw ? normalizeWorkspace(JSON.parse(raw) as WorkspaceSession) : null;
-  } catch {
-    return null;
-  }
-}
-
-function normalizeWorkspace(session: WorkspaceSession): WorkspaceSession {
-  return {
-    ...session,
-    practiceMode: Boolean(session.practiceMode),
-    setupComplete: Boolean(session.setupComplete),
-    wallets: session.wallets || emptyWallets(),
-    shares: session.shares || { main: 70, tax: 20, partner: 10 },
-  };
 }
 
 export function saveWorkspace(session: WorkspaceSession) {
-  localStorage.setItem(WORKSPACE_KEY, JSON.stringify(session));
-  localStorage.setItem(SAVED_KEY, JSON.stringify(session));
+  const { recoveryKey, ...display } = session;
+  sessionStorage.setItem(WORKSPACE_KEY, JSON.stringify(display));
 }
 
 export function clearWorkspace() {
-  localStorage.removeItem(WORKSPACE_KEY);
-  clearProof();
-}
-
-export async function startFreshApiSession() {
-  try {
-    localStorage.removeItem(API_SESSION_KEY);
-    sessionStorage.removeItem(API_SESSION_KEY);
-    clearProof();
-    await fetch("/api/session/reset", { method: "POST", credentials: "include" });
-  } catch {
-    /* ignore */
+  sessionStorage.removeItem(WORKSPACE_KEY);
+  sessionStorage.removeItem(PROOF_KEY);
+  // Remove legacy browser-only sessions, including any saved recovery details.
+  for (const key of [WORKSPACE_KEY, "pay4all-saved-workspace", PROOF_KEY, "pay4all-session"]) {
+    localStorage.removeItem(key);
   }
-}
-
-export function createWorkspace(input: {
-  name: string;
-  businessName: string;
-  passkeyEnabled?: boolean;
-  credentialIdHex?: string;
-  practiceMode?: boolean;
-}): WorkspaceSession {
-  const display = input.businessName.trim() || input.name.trim();
-  const session: WorkspaceSession = {
-    id: crypto.randomUUID(),
-    name: input.name.trim() || display,
-    businessName: display,
-    passkeyEnabled: Boolean(input.passkeyEnabled),
-    credentialIdHex: input.credentialIdHex,
-    practiceMode: Boolean(input.practiceMode),
-    setupComplete: false,
-    wallets: emptyWallets(),
-    shares: { main: 70, tax: 20, partner: 10 },
-    createdAt: new Date().toISOString(),
-  };
-  saveWorkspace(session);
-  return session;
 }

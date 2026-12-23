@@ -37,7 +37,6 @@ import {
   lookupCheckout,
   lookupLiveCheckout,
   normalizeSessionId,
-  resetSandboxSession,
   checkoutPayload,
   sandboxCancelRecurring,
   sandboxCreateInvoice,
@@ -52,7 +51,7 @@ import {
   sandboxPayLink,
   sandboxRecover,
   sandboxRefundInvoice,
-  sandboxRegisterPasskey,
+  rulesFromShares,
   sandboxRestore,
   sandboxSaveWorkspace,
   sandboxSetSplits,
@@ -81,10 +80,14 @@ import {
   hasLiveProof,
   issueChallenge,
   issueProof,
+  revokeProof,
   ownerVerifyKey,
   parseOwnerPublicKey,
   verifyOwnerSignature,
 } from "./signer-auth.js";
+import {
+  beginPasskey, finishPasskey, signedInWorkspace, signIn, signOut, consumeApproval, payoutTarget,
+} from "./passkeys.js";
 import { verifyWebAuthnAssertion } from "./webauthn.js";
 import { requestIsConfiguredOwner } from "./owner-auth.js";
 // @ts-expect-error Cursor identity helper ships as JavaScript without a declaration file.
@@ -141,7 +144,7 @@ function readCookie(req: express.Request, name: string): string | null {
 }
 
 function cookieSecure(req: express.Request): boolean {
-  return Boolean(req.secure || process.env.VERCEL);
+  return Boolean(req.secure || process.env.VERCEL || req.headers["x-forwarded-proto"] === "https" || process.env.PAY4ALL_ORIGIN?.startsWith("https://"));
 }
 
 function setSessionCookie(req: express.Request, res: express.Response, id: string) {
@@ -151,7 +154,7 @@ function setSessionCookie(req: express.Request, res: express.Response, id: strin
     "SameSite=Lax",
     "Path=/",
   ];
-  if (cookieSecure(req)) parts.push("Secure");
+  if (cookieSecure(req) || !["localhost", "127.0.0.1", "[::1]"].includes(req.hostname)) parts.push("Secure");
   res.append("Set-Cookie", parts.join("; "));
 }
 
@@ -167,7 +170,7 @@ function viewerSessionId(identity: { userId?: number; sub?: string }): string | 
 }
 
 async function bindWorkspaceSession(req: express.Request, res: express.Response): Promise<string | null> {
-  if (hostIdentityHeaderPresent(req)) {
+  if (writeEnabled && hostIdentityHeaderPresent(req)) {
     const identity = (await getIdentity(req)) as { verified?: boolean; userId?: number; sub?: string };
     if (!identity?.verified) return null;
     return viewerSessionId(identity);
@@ -180,13 +183,27 @@ async function bindWorkspaceSession(req: express.Request, res: express.Response)
 }
 
 app.use(async (req, res, next) => {
-  if (!req.path.startsWith("/api")) {
+  if (!req.path.toLowerCase().startsWith("/api")) {
     next();
     return;
   }
   try {
+    if (req.path === "/api/health") {
+      next();
+      return;
+    }
     const sessionId = await bindWorkspaceSession(req, res);
-    (req as SessionRequest).pay4allSessionId = sessionId;
+    const workspaceId = !writeEnabled && sessionId ? signedInWorkspace(sessionId) : null;
+    (req as SessionRequest).pay4allSessionId = workspaceId || sessionId;
+    res.setHeader("Cache-Control", "no-store");
+    const isPublic = ["/api/session", "/api/session/reset", "/api/passkey/options",
+      "/api/passkey/finish"].includes(req.path) || req.path.startsWith("/api/checkout/");
+    const tabCredential = req.get("x-pay4all-credential");
+    if (!writeEnabled && !isPublic && (!workspaceId || !sessionExists(workspaceId) ||
+      (tabCredential && getSandboxSession(workspaceId).passkey?.credentialIdHex !== tabCredential))) {
+      res.status(401).json({ error: "Sign in with your passkey to open this workspace." });
+      return;
+    }
     if (hostIdentityHeaderPresent(req) && !sessionId) {
       res.status(401).json({ error: "Sign in to open this workspace." });
       return;
@@ -892,7 +909,7 @@ app.post("/api/checkout/:token/topup", async (req, res) => {
   if (!rateLimitWrites(req, res)) return;
   try {
     if (writeEnabled) {
-      res.status(400).json({ error: "Top up test wallet is only available in practice mode." });
+      res.status(400).json({ error: "Top up test wallet is only available in test mode." });
       return;
     }
     const found = lookupCheckout(req.params.token);
@@ -913,15 +930,83 @@ app.post("/api/checkout/:token/topup", async (req, res) => {
   }
 });
 
-app.post("/api/sandbox/reset", (req, res) => {
-  if (writeEnabled) {
-    res.status(400).json({ error: "This workspace is already connected to live accounts." });
-    return;
+// Use the deployment origin, never an arbitrary Origin supplied by the client.
+function passkeyOrigin(req: express.Request) {
+  const host = req.get("host") || "";
+  const local = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
+  const expected = new URL(process.env.PAY4ALL_ORIGIN || ((local && !req.secure ? "http://" : "https://") + host));
+  if (req.headers.origin !== expected.origin) throw new Error("Unexpected origin.");
+  return expected.origin;
+}
+
+app.post("/api/passkey/options", async (req, res) => {
+  if (!rateLimitWrites(req, res)) return;
+  if (writeEnabled && !(await requireLiveOwner(req, res))) return;
+  try {
+    const action = req.body?.action;
+    let cookie = readCookie(req, SESSION_COOKIE) || sessionIdFrom(req)!;
+    const workspace = signedInWorkspace(cookie);
+    if (writeEnabled && !readCookie(req, SESSION_COOKIE) && hostIdentityHeaderPresent(req)) {
+      // Keep the challenge separate from the verified owner's stable workspace identifier.
+      const browser = mintPublicSessionId();
+      setSessionCookie(req, res, browser);
+      cookie = browser;
+    }
+    if (writeEnabled && action === "register") {
+      res.status(403).json({ error: "Sign in with the configured owner passkey." });
+      return;
+    }
+    if (!writeEnabled && !workspace && action !== "register" && action !== "signin") {
+      res.status(401).json({ error: "Sign in before confirming an action." });
+      return;
+    }
+    const key = workspace && (action === "payout" || action === "freeze")
+      ? getSandboxSession(workspace).passkey?.credentialIdHex : undefined;
+    res.json(await beginPasskey(cookie, passkeyOrigin(req), req.body, key));
+  } catch {
+    res.status(400).json({ error: "Could not start passkey verification. Open Pay4All in a secure browser and retry." });
   }
-  const sessionId = requireSessionId(req, res);
-  if (!sessionId) return;
-  resetSandboxSession(sessionId);
-  res.json({ ok: true, sandbox: true });
+});
+
+app.post("/api/passkey/finish", async (req, res) => {
+  if (!rateLimitWrites(req, res)) return;
+  if (writeEnabled && !(await requireLiveOwner(req, res))) return;
+  try {
+    const cookie = readCookie(req, SESSION_COOKIE) || sessionIdFrom(req)!;
+    const result = await finishPasskey(cookie, passkeyOrigin(req), req.body?.response,
+      writeEnabled && ownerPublicKey ? Buffer.from(ownerPublicKey).toString("hex") : undefined);
+    if (writeEnabled) {
+      const overlay = getLiveOverlay(sessionIdFrom(req)!);
+      res.json({
+        proof: issueProof(), mode: "live", credentialIdHex: result.credentialIdHex,
+        businessName: overlay.businessName, setupComplete: overlay.setupComplete,
+      });
+      return;
+    }
+    if (result.action === "payout" || result.action === "freeze") {
+      res.json({ verified: true });
+      return;
+    }
+    const id = result.action === "register" ? mintPublicSessionId() : result.record!.id;
+    const session = getSandboxSession(id);
+    if (result.action === "register") {
+      const { MAIN: main, TAX: tax, PARTNER: partner } = configuredWallets();
+      const wallets = { main, tax, partner };
+      session.passkey = result.passkey;
+      sandboxSaveWorkspace(fallbackLiveState(), session, {
+        businessName: result.name, wallets,
+        rules: rulesFromShares(wallets, { main: 70, tax: 20, partner: 10 }),
+      });
+    }
+    setSessionCookie(req, res, signIn(cookie, id));
+    res.json({
+      mode: "sandbox", businessName: session.businessName, setupComplete: session.setupComplete,
+      credentialIdHex: session.passkey!.credentialIdHex, wallets: session.wallets,
+      shares: Object.fromEntries((session.splitRules || []).map(rule => [rule.label.toLowerCase(), rule.bps / 100])),
+    });
+  } catch {
+    res.status(401).json({ error: "Could not verify this passkey. Retry or choose another saved passkey." });
+  }
 });
 
 app.post("/api/passkey/register", async (req, res) => {
@@ -930,12 +1015,7 @@ app.post("/api/passkey/register", async (req, res) => {
     const credentialIdHex = clip(req.body?.credentialIdHex, 256, "");
     const publicKeyHex = clip(req.body?.publicKeyHex, 400, "");
     if (!writeEnabled) {
-      const live = await loadLiveState();
-      const sessionId = requireSessionId(req, res);
-      if (!sessionId) return;
-      const session = getSandboxSession(sessionId);
-      const passkey = sandboxRegisterPasskey(session, credentialIdHex, publicKeyHex);
-      res.json(sandboxResponse({ passkey, message: "Face ID / fingerprint sign-in is on for this workspace." }));
+      res.status(400).json({ error: "Use verified passkey registration." });
       return;
     }
     if (!(await liveProof(req, res))) return;
@@ -1289,6 +1369,11 @@ app.post("/api/recurring/:id/execute", async (req, res) => {
       const sessionId = requireSessionId(req, res);
       if (!sessionId) return;
       const session = getSandboxSession(sessionId);
+      const row = session.recurring.find(item => item.id === scheduleId);
+      if (!row || !consumeApproval(readCookie(req, SESSION_COOKIE) || "", payoutTarget(row))) {
+        res.status(401).json({ error: "Review the payout and confirm it with your passkey." });
+        return;
+      }
       const schedule = sandboxExecuteRecurring(live, session, scheduleId, {
         simulateDue: Boolean(req.body?.simulateDue),
         confirmOverLimit: Boolean(req.body?.confirmOverLimit),
@@ -1297,6 +1382,11 @@ app.post("/api/recurring/:id/execute", async (req, res) => {
       return;
     }
     if (!(await liveProof(req, res))) return;
+    const row = (await loadLiveState()).recurring.find(item => item.id === scheduleId);
+    if (!row || !consumeApproval(readCookie(req, SESSION_COOKIE) || sessionIdFrom(req)!, payoutTarget(row))) {
+      res.status(401).json({ error: "Review the payout and confirm it with your passkey." });
+      return;
+    }
     const tx = await invokeContract({
       contractId: ROUTER_ID,
       method: "execute_recurring",
@@ -1320,7 +1410,7 @@ app.post("/api/guardian/freeze", async (req, res) => {
       const sessionId = requireSessionId(req, res);
       if (!sessionId) return;
       const session = getSandboxSession(sessionId);
-      if (session.passkey && !hasLiveProof(String(req.headers["x-pay4all-proof"] || ""))) {
+      if (!consumeApproval(readCookie(req, SESSION_COOKIE) || "", "freeze")) {
         res.status(401).json({ error: "Confirm Face ID or fingerprint before this action." });
         return;
       }
@@ -1438,34 +1528,9 @@ app.post("/api/passkey/verify", async (req, res) => {
     const signatureHex = String(req.body?.signatureHex || "");
 
     if (!writeEnabled) {
-      const sessionId = requireSessionId(req, res);
-      if (!sessionId) return;
-      const session = getSandboxSession(sessionId);
-      if (!session.passkey?.publicKeyHex) {
-        res.status(401).json({ error: "Face ID or fingerprint is not set up on this workspace yet." });
-        return;
-      }
-      const challenge = consumeChallenge(challengeId);
-      if (!challenge) {
-        res.status(401).json({ error: "Face ID or fingerprint could not be confirmed. Try again." });
-        return;
-      }
-      const ok = verifyWebAuthnAssertion({
-        publicKeyHex: session.passkey.publicKeyHex,
-        challengeHex: challenge.toString("hex"),
-        clientDataJSONHex,
-        authenticatorDataHex,
-        signatureHex,
-        expectedOrigin: requestOrigin(req),
-      });
-      if (!ok) {
-        res.status(401).json({ error: "Face ID or fingerprint could not be confirmed. Try again." });
-        return;
-      }
-      res.json({ proof: issueProof(), sandbox: true });
+      res.status(400).json({ error: "Use verified passkey sign-in." });
       return;
     }
-
     if (!(await requireLiveOwner(req, res))) return;
     if (!ownerPublicKey) {
       res.status(401).json({ error: "Face ID or fingerprint could not be confirmed." });
@@ -1515,12 +1580,8 @@ app.post("/api/passkey/verify", async (req, res) => {
 
 app.post("/api/session/reset", (req, res) => {
   if (!rateLimitWrites(req, res)) return;
-  if (hostIdentityHeaderPresent(req)) {
-    const sessionId = sessionIdFrom(req);
-    if (sessionId && !writeEnabled) resetSandboxSession(sessionId);
-    res.json({ ok: true });
-    return;
-  }
+  signOut(readCookie(req, SESSION_COOKIE) || sessionIdFrom(req)!);
+  revokeProof(req.get("x-pay4all-proof"));
   const created = mintPublicSessionId();
   setSessionCookie(req, res, created);
   (req as SessionRequest).pay4allSessionId = created;
@@ -1535,7 +1596,7 @@ app.get("/api/session", (req, res) => {
     return;
   }
   if (!writeEnabled) {
-    const exists = sessionExists(id);
+    const exists = signedInWorkspace(readCookie(req, SESSION_COOKIE) || "") === id && sessionExists(id);
     const session = exists ? getSandboxSession(id) : null;
     res.json({
       ok: true,
@@ -1607,7 +1668,7 @@ app.post("/api/invoices/:id/refund", async (req, res) => {
       res.json(sandboxResponse({ invoice, message: `Invoice #${invoiceId} was refunded.` }));
       return;
     }
-    res.status(400).json({ error: "Refunds in live mode need a dedicated on-chain refund. Use practice mode to try this flow." });
+    res.status(400).json({ error: "Refunds in live mode need a dedicated on-chain refund. Use test mode to try this flow." });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
   }
@@ -1617,7 +1678,7 @@ app.post("/api/vault/fill", async (req, res) => {
   if (!rateLimitWrites(req, res)) return;
   try {
     if (writeEnabled) {
-      res.status(400).json({ error: "Fill test vault is only available in practice mode." });
+      res.status(400).json({ error: "Fill test vault is only available in test mode." });
       return;
     }
     const sessionId = requireSessionId(req, res);
@@ -1640,7 +1701,7 @@ app.post("/api/vault/transfer", async (req, res) => {
       res.json(sandboxResponse({ vault: vault.toString(), message: "Moved money from Business to the Payout Vault." }));
       return;
     }
-    res.status(400).json({ error: "Vault transfers in live mode use your real wallets. Use practice mode to try this helper." });
+    res.status(400).json({ error: "Vault transfers in live mode use your real wallets. Use test mode to try this helper." });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
   }
@@ -1669,7 +1730,7 @@ app.post("/api/links", async (req, res) => {
       );
       return;
     }
-    res.status(400).json({ error: "Reusable payment links are available in practice mode." });
+    res.status(400).json({ error: "Reusable payment links are available in test mode." });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
   }
@@ -1708,7 +1769,7 @@ app.post("/api/recurring/:id/pause", async (req, res) => {
       res.json(sandboxResponse({ schedule, message: "Payout paused." }));
       return;
     }
-    res.status(400).json({ error: "Pause is available in practice mode." });
+    res.status(400).json({ error: "Pause is available in test mode." });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
   }
@@ -1724,7 +1785,7 @@ app.post("/api/recurring/:id/resume", async (req, res) => {
       res.json(sandboxResponse({ schedule, message: "Payout resumed." }));
       return;
     }
-    res.status(400).json({ error: "Resume is available in practice mode." });
+    res.status(400).json({ error: "Resume is available in test mode." });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
   }
@@ -1740,7 +1801,7 @@ app.post("/api/recurring/:id/cancel", async (req, res) => {
       res.json(sandboxResponse({ schedule, message: "Payout cancelled." }));
       return;
     }
-    res.status(400).json({ error: "Cancel is available in practice mode." });
+    res.status(400).json({ error: "Cancel is available in test mode." });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
   }
@@ -1761,7 +1822,7 @@ app.post("/api/recurring/:id/edit", async (req, res) => {
       res.json(sandboxResponse({ schedule, message: "Payout updated." }));
       return;
     }
-    res.status(400).json({ error: "Edit is available in practice mode." });
+    res.status(400).json({ error: "Edit is available in test mode." });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
   }
@@ -1771,7 +1832,7 @@ app.post("/api/recurring/:id/simulate-due", async (req, res) => {
   if (!rateLimitWrites(req, res)) return;
   try {
     if (writeEnabled) {
-      res.status(400).json({ error: "Simulate due date is only available in practice mode." });
+      res.status(400).json({ error: "Simulate due date is only available in test mode." });
       return;
     }
     const sessionId = requireSessionId(req, res);
