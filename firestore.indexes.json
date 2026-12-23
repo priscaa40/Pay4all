@@ -1,0 +1,7 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    { "collectionGroup": "workspaces", "fieldPath": "payload", "indexes": [] },
+    { "collectionGroup": "browserSessions", "fieldPath": "expiresAt", "indexes": [] }
+  ]
+}

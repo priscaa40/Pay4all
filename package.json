@@ -2,7 +2,7 @@
   "name": "pay4all",
   "version": "0.1.0",
   "private": true,
-  "description": "Pay4All — invoices, automatic payment splits, price safety checks, recurring payouts, and emergency freeze on Stellar Testnet",
+  "description": "Pay4All \u2014 invoices, automatic payment splits, price safety checks, recurring payouts, and emergency freeze on Stellar Testnet",
   "repository": {
     "type": "git",
     "url": "https://github.com/priscaa40/Pay4all.git"
@@ -19,12 +19,14 @@
     "server": "tsx server/index.ts",
     "web:dev": "npm --prefix web run dev",
     "web:build": "npm --prefix web run build",
-    "build": "npm install --prefix web && npm --prefix web run build && tsc -p tsconfig.server.json && mkdir -p server-dist/cursor && cp cursor/*.js server-dist/cursor/",
+    "build": "npm ci --prefix web && npm run web:build && npm run server:build",
     "test": "tsx --test server/*.test.ts",
     "start": "node server-dist/server/index.js",
-    "demo": "concurrently -n API,WEB -c cyan,green \"npm run server\" \"npm run web:dev\""
+    "demo": "concurrently -n API,WEB -c cyan,green \"npm run server\" \"npm run web:dev\"",
+    "server:build": "tsc -p tsconfig.server.json && mkdir -p server-dist/cursor && cp cursor/*.js server-dist/cursor/"
   },
   "dependencies": {
+    "@google-cloud/firestore": "^9.4.1",
     "@noble/post-quantum": "^0.8.0",
     "@simplewebauthn/server": "^13.3.3",
     "@stellar/stellar-sdk": "^17.5.0",

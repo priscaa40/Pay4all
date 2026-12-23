@@ -1,3 +1,4 @@
+import { requestState, state } from "./request-state.js";
 import { randomBytes } from "node:crypto";
 import { buildMuxedContractAddress } from "./stellar.js";
 import {
@@ -220,8 +221,6 @@ export type LiveOverlay = {
   frozenLocal: boolean;
 };
 
-const sessions = new Map<string, SandboxSession>();
-const checkoutIndex = new Map<string, StoredCheckout>();
 const liveOverlays = new Map<string, LiveOverlay>();
 const MAX_SESSIONS = 500;
 let loaded = false;
@@ -243,11 +242,11 @@ function newRecoveryKey(): string {
   return `P4A-${chunk()}-${chunk()}-${chunk()}`;
 }
 
-function bigintReplacer(_key: string, value: unknown) {
+export function bigintReplacer(_key: string, value: unknown) {
   return typeof value === "bigint" ? { __bigint: value.toString() } : value;
 }
 
-function reviveBigints(value: unknown): unknown {
+export function reviveBigints(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(reviveBigints);
   if (value && typeof value === "object") {
     const obj = value as Record<string, unknown>;
@@ -260,26 +259,32 @@ function reviveBigints(value: unknown): unknown {
 }
 
 function persistNow() {
+  const current = requestState.getStore();
+  if (current) {
+    current.dirty = true;
+    return;
+  }
   const snapshotSessions: Record<string, unknown> = {};
-  for (const [id, session] of sessions) {
+  for (const [id, session] of state().sessions) {
     snapshotSessions[id] = JSON.parse(JSON.stringify(session, bigintReplacer));
   }
   const overlays: Record<string, unknown> = {};
   for (const [id, overlay] of liveOverlays) overlays[id] = overlay;
   const index: Record<string, StoredCheckout> = {};
-  for (const [token, hit] of checkoutIndex) index[token] = hit;
+  for (const [token, hit] of state().checkoutIndex) index[token] = hit;
   saveStore({ sessions: snapshotSessions, checkoutIndex: index, liveOverlays: overlays });
 }
 
 function ensureLoaded() {
+  if (requestState.getStore()) return;
   if (loaded) return;
   loaded = true;
   const snap = loadStore();
   for (const [id, raw] of Object.entries(snap.sessions || {})) {
-    sessions.set(id, reviveBigints(raw) as SandboxSession);
+    state().sessions.set(id, reviveBigints(raw) as SandboxSession);
   }
   for (const [token, hit] of Object.entries(snap.checkoutIndex || {})) {
-    checkoutIndex.set(token, hit);
+    state().checkoutIndex.set(token, hit);
   }
   for (const [id, overlay] of Object.entries(snap.liveOverlays || {})) {
     liveOverlays.set(id, overlay as LiveOverlay);
@@ -325,21 +330,21 @@ export function createSandboxSession(): SandboxSession {
 }
 
 function pruneSessions() {
-  if (sessions.size <= MAX_SESSIONS) return;
-  const oldest = [...sessions.entries()].filter(([, session]) => !session.passkey).sort((a, b) => a[1].updatedAt - b[1].updatedAt);
-  for (const [id, session] of oldest.slice(0, sessions.size - MAX_SESSIONS)) {
+  if (state().sessions.size <= MAX_SESSIONS) return;
+  const oldest = [...state().sessions.entries()].filter(([, session]) => !session.passkey).sort((a, b) => a[1].updatedAt - b[1].updatedAt);
+  for (const [id, session] of oldest.slice(0, state().sessions.size - MAX_SESSIONS)) {
     for (const invoice of session.invoices) {
-      if (invoice.checkoutToken) checkoutIndex.delete(invoice.checkoutToken);
+      if (invoice.checkoutToken) state().checkoutIndex.delete(invoice.checkoutToken);
     }
-    for (const link of session.paymentLinks) checkoutIndex.delete(link.checkoutToken);
-    sessions.delete(id);
+    for (const link of session.paymentLinks) state().checkoutIndex.delete(link.checkoutToken);
+    state().sessions.delete(id);
   }
 }
 
 export function getSandboxSession(sessionId: string): SandboxSession {
   ensureLoaded();
   pruneSessions();
-  const existing = sessions.get(sessionId);
+  const existing = state().sessions.get(sessionId);
   if (existing) {
     existing.updatedAt = Date.now();
     if (!existing.books) existing.books = emptyBooks();
@@ -352,27 +357,27 @@ export function getSandboxSession(sessionId: string): SandboxSession {
     return existing;
   }
   const created = createSandboxSession();
-  sessions.set(sessionId, created);
+  state().sessions.set(sessionId, created);
   persistNow();
   return created;
 }
 
 export function sessionExists(sessionId: string): boolean {
   ensureLoaded();
-  return sessions.has(sessionId);
+  return state().sessions.has(sessionId);
 }
 
 export function resetSandboxSession(sessionId: string): SandboxSession {
   ensureLoaded();
-  const previous = sessions.get(sessionId);
+  const previous = state().sessions.get(sessionId);
   if (previous) {
     for (const invoice of previous.invoices) {
-      if (invoice.checkoutToken) checkoutIndex.delete(invoice.checkoutToken);
+      if (invoice.checkoutToken) state().checkoutIndex.delete(invoice.checkoutToken);
     }
-    for (const link of previous.paymentLinks || []) checkoutIndex.delete(link.checkoutToken);
+    for (const link of previous.paymentLinks || []) state().checkoutIndex.delete(link.checkoutToken);
   }
   const created = createSandboxSession();
-  sessions.set(sessionId, created);
+  state().sessions.set(sessionId, created);
   persistNow();
   return created;
 }
@@ -716,13 +721,13 @@ export function sandboxCreateInvoice(
 
 export function indexCheckout(sessionId: string, invoice: Invoice) {
   if (invoice.checkoutToken) {
-    checkoutIndex.set(invoice.checkoutToken, { sessionId, kind: "invoice", targetId: invoice.id });
+    state().checkoutIndex.set(invoice.checkoutToken, { sessionId, kind: "invoice", targetId: invoice.id });
     persistNow();
   }
 }
 
 export function indexLinkCheckout(sessionId: string, link: PaymentLink) {
-  checkoutIndex.set(link.checkoutToken, { sessionId, kind: "link", targetId: link.id });
+  state().checkoutIndex.set(link.checkoutToken, { sessionId, kind: "link", targetId: link.id });
   persistNow();
 }
 
@@ -736,9 +741,9 @@ export function lookupCheckout(token: string): {
   ensureLoaded();
   const clean = String(token || "").trim().toLowerCase();
   if (!/^[0-9a-f]{32}$/.test(clean)) return null;
-  const hit = checkoutIndex.get(clean);
+  const hit = state().checkoutIndex.get(clean);
   if (!hit) return null;
-  const session = sessions.get(hit.sessionId);
+  const session = state().sessions.get(hit.sessionId);
   if (!session) return null;
   session.updatedAt = Date.now();
   if (hit.kind === "link") {
@@ -1170,7 +1175,7 @@ export function sandboxCreateLink(
 
 export function findCredential(credentialIdHex: string) {
   ensureLoaded();
-  for (const [id, session] of sessions) {
+  for (const [id, session] of state().sessions) {
     if (session.passkey?.credentialIdHex === credentialIdHex) return { id, session };
   }
 }
@@ -1396,7 +1401,7 @@ export function attachLiveCheckout(sessionId: string, overlay: LiveOverlay, invo
   if (existing) return existing;
   const token = randomBytes(16).toString("hex");
   overlay.checkoutByInvoice[invoiceId] = token;
-  checkoutIndex.set(token, { sessionId, kind: "invoice", targetId: invoiceId });
+  state().checkoutIndex.set(token, { sessionId, kind: "invoice", targetId: invoiceId });
   persistNow();
   return token;
 }
@@ -1404,9 +1409,9 @@ export function attachLiveCheckout(sessionId: string, overlay: LiveOverlay, invo
 export function lookupLiveCheckout(token: string): { sessionId: string; invoiceId: string } | null {
   ensureLoaded();
   const clean = String(token || "").trim().toLowerCase();
-  const hit = checkoutIndex.get(clean);
+  const hit = state().checkoutIndex.get(clean);
   if (!hit || hit.kind !== "invoice") return null;
-  if (!liveOverlays.has(hit.sessionId) && !sessions.has(hit.sessionId)) return null;
+  if (!liveOverlays.has(hit.sessionId) && !state().sessions.has(hit.sessionId)) return null;
   return { sessionId: hit.sessionId, invoiceId: hit.targetId };
 }
 

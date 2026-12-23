@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto"
 import { isoCBOR } from "@simplewebauthn/server/helpers";
 
 // Local, disposable test authenticator. Real registration and assertion verifiers run on the server.
-export function testPasskey(port: number) {
+export function testPasskey(port: number, finishPort = port) {
   const origin = `http://127.0.0.1:${port}`;
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const { x, y } = publicKey.export({ format: "jwk" });
@@ -15,7 +15,8 @@ export function testPasskey(port: number) {
   let counter = 0;
   return async (action: "register" | "signin" | "freeze" | "payout", cookie = "", payout?: unknown) => {
     const post = async (route: string, body: unknown) => {
-      const res = await fetch(origin + "/api/passkey/" + route, {
+      const target = route === "finish" ? `http://127.0.0.1:${finishPort}` : origin;
+      const res = await fetch(target + "/api/passkey/" + route, {
         method: "POST", headers: { origin, cookie, "content-type": "application/json" },
         body: JSON.stringify(body),
       });

@@ -122,8 +122,9 @@ Copy [`.env.example`](./.env.example) to `.env` only when you need live Testnet 
 | `PAY4ALL_OWNER_PASSKEY_HEX` | Uncompressed P-256 owner passkey that must sign live-write challenges |
 | `PAY4ALL_OWNER_EMAIL` | Verified owner email required for live writes on a hosted app |
 | `PAY4ALL_OWNER_USER_ID` | Verified owner user id required for live writes on a hosted app |
-| `PAY4ALL_STORE_PATH` | Disk path for persisted test workspaces |
-| `PAY4ALL_ORIGIN` | Optional exact HTTPS origin of the app, including a non-default port if needed |
+| `PAY4ALL_STORE` | Use `firestore` for hosted test workspaces. Leave unset for local file storage. |
+| `PAY4ALL_STORE_PATH` | Disk path for local test workspaces |
+| `PAY4ALL_ORIGIN` | Exact public origin, required for Firestore. Include the scheme and any non-default port. |
 
 Never commit `.env` or any Stellar secret key (`S...`) or ML-DSA private key.
 
@@ -137,6 +138,34 @@ npm test                    # Run the Node API and workspace tests
 ```
 
 `npm run deploy:testnet` needs Rust and the Stellar CLI. After a fresh deploy, `npm run demo` starts the API and the Vite workspace together.
+
+### Firebase Hosting, Cloud Run and Firestore
+
+Firebase Hosting serves the built frontend and forwards `/api/**` to `pay4all-api` in `us-central1`. The API uses Firestore for test workspaces, checkout links, passkey challenges, approvals and sessions. A workspace and its payment history must fit in one Firestore document. Keep this setup for test mode. The API rejects a live signing configuration with this store.
+
+Use `https://pay4all.web.app` as the single passkey origin for this project. Existing Render passkeys are tied to their original site. Users need to register again on the new hostname. The browser sends the HttpOnly `__session` cookie through Firebase Hosting. Only the API service account needs database access, via `roles/datastore.user`. No service account key files or Stellar signing secrets are needed.
+
+To test persistence locally, run the Firestore emulator on port 8787 with a demo project, then run the full suite in another terminal.
+
+```sh
+firebase emulators:start --only firestore --project demo-pay4all
+FIRESTORE_EMULATOR_HOST=127.0.0.1:8787 npm test
+```
+
+**Billing**. Hosting and the default Firestore database can be set up without billing. Cloud Run requires linked billing, even with zero minimum instances. The commands below assume billing has already been reviewed, the project has been registered with Firebase, and the runtime service account and build permissions are configured. They never link a billing account. Scaling to zero reduces idle costs. It does not cap spending.
+
+```sh
+npm ci
+npm run build
+firebase deploy --project pay4all --only firestore
+gcloud run deploy pay4all-api --project pay4all --region us-central1 --source . \
+  --service-account pay4all-api@pay4all.iam.gserviceaccount.com \
+  --min 0 --max 2 --cpu 1 --memory 512Mi --allow-unauthenticated \
+  --set-env-vars PAY4ALL_STORE=firestore,PAY4ALL_ORIGIN=https://pay4all.web.app,GOOGLE_CLOUD_PROJECT=pay4all
+firebase deploy --project pay4all --only hosting
+```
+
+Verify `/api/health` shows test mode, then register a passkey, create an invoice and open its checkout in a separate browser. Sign out and back in to check persistence. The session expiry check runs in the API. Automatic Firestore TTL deletion is off to avoid billed deletes.
 
 ### Render
 
@@ -188,7 +217,7 @@ If any of `OWNER_SECRET`, `SPONSOR_SECRET`, `PAYER_SECRET` or `PAY4ALL_OWNER_PAS
 3. Sign out, then sign in using the same passkey on the same site. Pay4All looks up the workspace by its registered credential. Clearing browser storage does not delete the server copy.
 4. Create a payout schedule, simulate its due date and select **Send now**. Confirm the amount and recipient with your passkey. An approval works once for the reviewed payout and expires after one minute.
 
-The server stores passkey public keys with the test workspaces. Browser sessions last up to 12 hours and expire on server restart. Use a single server instance with persistent storage for `PAY4ALL_STORE_PATH` if you need accounts to survive a redeploy. The default file under `/tmp` is temporary. Legacy workspaces created without a passkey cannot use passkey sign-in.
+The server stores passkey public keys with the test workspaces. Sessions last up to 12 hours. Firestore-backed sessions survive API restarts. With local file storage, sessions expire on restart and the default workspace file under `/tmp` is temporary. Use one server with a persistent `PAY4ALL_STORE_PATH` for durable file-backed accounts. Legacy workspaces created without a passkey cannot use passkey sign-in.
 
 The three Testnet price feeds implement SEP-40 `lastprice()` and remain admin-updatable. Safety can raise Feed #3 by 25% with **Test a bad price**, which trips the real on-chain circuit breaker when live writes are enabled, then restore the feed and resume payments. In test mode the same controls pause and restore checkout with test prices.
 

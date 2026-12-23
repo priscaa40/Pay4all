@@ -124,7 +124,15 @@ const app = express();
 app.disable("x-powered-by");
 app.use(express.json({ limit: "32kb" }));
 
-const SESSION_COOKIE = "pay4all_session";
+const useFirestore = process.env.PAY4ALL_STORE === "firestore";
+// Firebase Hosting only forwards the __session cookie to Cloud Run.
+const SESSION_COOKIE = useFirestore ? "__session" : "pay4all_session";
+if (useFirestore) {
+  if (writeEnabled) throw new Error("Firestore hosting supports public test workspaces only.");
+  if (!process.env.PAY4ALL_ORIGIN) throw new Error("Set PAY4ALL_ORIGIN to the public site origin.");
+  const { firestoreStore } = await import("./cloud-store.js");
+  app.use(firestoreStore(req => readCookie(req, SESSION_COOKIE)));
+}
 
 type SessionRequest = express.Request & { pay4allSessionId?: string | null };
 
@@ -138,7 +146,10 @@ function readCookie(req: express.Request, name: string): string | null {
   const raw = String(req.headers.cookie || "");
   for (const part of raw.split(";")) {
     const [key, ...rest] = part.trim().split("=");
-    if (key === name) return decodeURIComponent(rest.join("=") || "");
+    if (key === name) {
+      const value = rest.join("=");
+      return /^[0-9a-f]{64}$/.test(value) ? value : null;
+    }
   }
   return null;
 }
@@ -195,7 +206,7 @@ app.use(async (req, res, next) => {
     const sessionId = await bindWorkspaceSession(req, res);
     const workspaceId = !writeEnabled && sessionId ? signedInWorkspace(sessionId) : null;
     (req as SessionRequest).pay4allSessionId = workspaceId || sessionId;
-    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Cache-Control", "private, no-store");
     const isPublic = ["/api/session", "/api/session/reset", "/api/passkey/options",
       "/api/passkey/finish"].includes(req.path) || req.path.startsWith("/api/checkout/");
     const tabCredential = req.get("x-pay4all-credential");

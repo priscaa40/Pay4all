@@ -1,0 +1,21 @@
+# Upload only the API build inputs. Do not include local env, keys or tools.
+*
+!Dockerfile
+!.dockerignore
+!package.json
+!package-lock.json
+!tsconfig.server.json
+!server.ts
+!server/
+server/*
+!server/*.ts
+server/*.test.ts
+!api/
+api/*
+!api/*.ts
+!cursor/
+cursor/*
+!cursor/*.js
+!deployments/
+deployments/*
+!deployments/testnet.json

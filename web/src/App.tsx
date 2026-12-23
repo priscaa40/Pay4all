@@ -337,8 +337,15 @@ function MerchantApp({ path }: { path: string }) {
 
   useEffect(() => {
     if (!workspace) return;
-    const id = window.setInterval(() => loadState(), 4000);
-    return () => window.clearInterval(id);
+    const refresh = () => {
+      if (document.visibilityState === "visible") void loadState();
+    };
+    const id = window.setInterval(refresh, 15000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, [workspace?.id]);
 
   useEffect(() => {

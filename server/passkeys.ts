@@ -7,42 +7,29 @@ import {
 import { isoCBOR } from "@simplewebauthn/server/helpers";
 import { findCredential, persistSessions, type SandboxSession } from "./sandbox.js";
 import { uncompressedKeyFromStored } from "./webauthn.js";
-
-// Browser cookies are revocable handles. A workspace ID is never an access token.
-type Login = { workspace: string; expires: number };
-type Ceremony = {
-  action: "register" | "signin" | "freeze" | "payout";
-  challenge: string;
-  origin: string;
-  name: string;
-  target: string;
-  expires: number;
-};
-const logins = new Map<string, Login>();
-const pending = new Map<string, Ceremony>();
-const approvals = new Map<string, { target: string; expires: number }>();
+import { state, type Ceremony } from "./request-state.js";
 
 function prune() {
-  for (const map of [logins, pending, approvals]) {
+  for (const map of [state().logins, state().pending, state().approvals]) {
     for (const [key, value] of map) if (value.expires <= Date.now()) map.delete(key);
   }
 }
 
 export function signedInWorkspace(cookie: string) {
-  const login = logins.get(cookie);
+  const login = state().logins.get(cookie);
   return login && login.expires > Date.now() ? login.workspace : null;
 }
 
 export function signOut(cookie: string) {
-  logins.delete(cookie);
-  pending.delete(cookie);
-  approvals.delete(cookie);
+  state().logins.delete(cookie);
+  state().pending.delete(cookie);
+  state().approvals.delete(cookie);
 }
 
 export function signIn(previous: string, workspace: string) {
   signOut(previous);
   const cookie = randomBytes(32).toString("hex");
-  logins.set(cookie, { workspace, expires: Date.now() + 12 * 60 * 60_000 });
+  state().logins.set(cookie, { workspace, expires: Date.now() + 12 * 60 * 60_000 });
   return cookie;
 }
 
@@ -51,8 +38,8 @@ export function payoutTarget(row: { id: string; amount: string; recipient: strin
 }
 
 export function consumeApproval(cookie: string, target: string) {
-  const approval = approvals.get(cookie);
-  approvals.delete(cookie);
+  const approval = state().approvals.get(cookie);
+  state().approvals.delete(cookie);
   return Boolean(approval && approval.expires > Date.now() && approval.target === target);
 }
 
@@ -78,8 +65,8 @@ export async function beginPasskey(
         rpID, userVerification: "required",
         allowCredentials: currentKey ? [{ id: Buffer.from(currentKey, "hex").toString("base64url") }] : undefined,
       });
-  approvals.delete(cookie);
-  pending.set(cookie, { action, origin, name, target, challenge: options.challenge, expires: Date.now() + 120_000 });
+  state().approvals.delete(cookie);
+  state().pending.set(cookie, { action, origin, name, target, challenge: options.challenge, expires: Date.now() + 120_000 });
   return options;
 }
 
@@ -96,8 +83,8 @@ export async function finishPasskey(
   cookie: string, origin: string, response: RegistrationResponseJSON | AuthenticationResponseJSON,
   ownerKey?: string,
 ) {
-  const request = pending.get(cookie);
-  pending.delete(cookie);
+  const request = state().pending.get(cookie);
+  state().pending.delete(cookie);
   if (!request || request.expires <= Date.now() || request.origin !== origin) throw new Error("Expired sign-in.");
   const checks = {
     expectedOrigin: origin, expectedRPID: new URL(origin).hostname,
@@ -137,7 +124,7 @@ export async function finishPasskey(
   }
   if (request.action !== "signin") {
     if (!ownerKey && signedInWorkspace(cookie) !== record?.id) throw new Error("Wrong workspace.");
-    approvals.set(cookie, { target: request.target, expires: Date.now() + 60_000 });
+    state().approvals.set(cookie, { target: request.target, expires: Date.now() + 60_000 });
   }
   return { action: request.action, record, credentialIdHex: id } as const;
 }
