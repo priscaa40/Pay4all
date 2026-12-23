@@ -937,7 +937,9 @@ function MerchantApp({ path }: { path: string }) {
                 <button type="button" onClick={() => { goView("settings"); setAccountOpen(false); }}>
                   <IconSettings size={16} /> Settings
                 </button>
-                <button type="button" onClick={handleSignOut}>Sign out</button>
+                <button type="button" disabled={Boolean(busy)} onClick={handleSignOut}>
+                  {busy === "Signing out…" ? busy : "Sign out"}
+                </button>
               </div>
             )}
           </div>

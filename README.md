@@ -143,7 +143,7 @@ npm test                    # Run the Node API and workspace tests
 
 Firebase Hosting serves the built frontend and forwards `/api/**` to `pay4all-api` in `us-central1`. The API uses Firestore for test workspaces, checkout links, passkey challenges, approvals and sessions. A workspace and its payment history must fit in one Firestore document. Keep this setup for test mode. The API rejects a live signing configuration with this store.
 
-Use `https://pay4all.web.app` as the single passkey origin for this project. Existing Render passkeys are tied to their original site. Users need to register again on the new hostname. The browser sends the HttpOnly `__session` cookie through Firebase Hosting. Only the API service account needs database access, via `roles/datastore.user`. No service account key files or Stellar signing secrets are needed.
+Use `https://pay4all-stellar.web.app` as the single passkey origin for this project. Existing Render passkeys are tied to their original site. Users need to register again on the new hostname. The browser sends the HttpOnly `__session` cookie through Firebase Hosting. Only the API service account needs database access, via `roles/datastore.user`. No service account key files or Stellar signing secrets are needed.
 
 To test persistence locally, run the Firestore emulator on port 8787 with a demo project, then run the full suite in another terminal.
 
@@ -160,8 +160,9 @@ npm run build
 firebase deploy --project pay4all --only firestore
 gcloud run deploy pay4all-api --project pay4all --region us-central1 --source . \
   --service-account pay4all-api@pay4all.iam.gserviceaccount.com \
+  --build-service-account projects/pay4all/serviceAccounts/pay4all-build@pay4all.iam.gserviceaccount.com \
   --min 0 --max 2 --cpu 1 --memory 512Mi --allow-unauthenticated \
-  --set-env-vars PAY4ALL_STORE=firestore,PAY4ALL_ORIGIN=https://pay4all.web.app,GOOGLE_CLOUD_PROJECT=pay4all
+  --set-env-vars PAY4ALL_STORE=firestore,PAY4ALL_ORIGIN=https://pay4all-stellar.web.app,GOOGLE_CLOUD_PROJECT=pay4all
 firebase deploy --project pay4all --only hosting
 ```
 

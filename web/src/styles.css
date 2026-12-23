@@ -308,7 +308,7 @@ label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color:
   color: #fca5a5;
   border-color: rgba(248, 113, 113, 0.35);
 }
-.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.btn:disabled, .account-menu button:disabled { opacity: 0.55; cursor: not-allowed; }
 .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .toast {
