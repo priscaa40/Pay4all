@@ -46,7 +46,7 @@ option { background: #141b24; color: #ffffff; }
   position: fixed;
   inset: 0;
   z-index: -1;
-  background: linear-gradient(rgb(0 0 0 / 76%), rgb(0 0 0 / 76%)), url("/pay4all-clear-glass.webp") center / cover no-repeat;
+  background: linear-gradient(rgb(0 0 0 / 76%), rgb(0 0 0 / 76%)), url("/payllar-clear-glass.webp") center / cover no-repeat;
 }
 
 .glass {

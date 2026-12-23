@@ -1,8 +1,8 @@
 [package]
-name = "pay4all-price-feed"
+name = "payllar-price-feed"
 version = "0.1.0"
 edition = "2021"
-description = "SEP-40 compatible price feed contract for Pay4All Multi-Oracle Price Guard"
+description = "SEP-40 compatible price feed contract for Payllar Multi-Oracle Price Guard"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

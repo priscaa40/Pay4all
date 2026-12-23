@@ -1,17 +1,20 @@
+import { CurrencyProvider, CurrencyPicker, Equivalent } from "./Currency";
 import { InvoiceEditor, CustomerForm } from "./InvoiceEditor";
+import { ReserveDetail, ReserveEditor, Reserves, reserveEntries } from "./Reserves";
 import { Money } from "./Money";
-import { Address, Busy, Copy, Steps, Hash } from "./Controls";
+import { Address, Busy, Copy, Hash } from "./Controls";
 import { useEffect, useRef, useState } from "react";
 import { api, downloadCsv } from "./api";
 import { clearWorkspace, loadWorkspace, saveWorkspace } from "./session";
 import { parsePath } from "./routes";
 import { Welcome, Wordmark } from "./Welcome";
-import { IconHome, IconInvoice, IconCustomers, IconWallet, IconRepeat } from "./icons";
+import { IconHome, IconInvoice, IconCustomers, IconWallet, IconActivity, IconRepeat } from "./icons";
 import { Checkout } from "./Checkout";
 import { Distribution, Splits } from "./Splits";
 import { QrCode } from "./QrCode";
 import {
   approve,
+  sourceFor,
   post,
   deposit,
   fmt,
@@ -26,26 +29,29 @@ import {
   type Customer,
 } from "./payments";
 import type { WorkspaceSession } from "./types";
-import { Overview } from "./Overview";
+import { Overview, RecentActivity } from "./Overview";
 import "./live.css";
 import "./overview.css";
 const views = [
   ["home", "Overview", IconHome],
   ["payments", "Payments", IconInvoice],
   ["customers", "Customers", IconCustomers],
-  ["wallet", "Wallet", IconWallet],
-  ["reserve", "Reserve", IconRepeat],
+  ["transfers", "Transfers", IconRepeat],
+  ["reserves", "Reserves", IconWallet],
+  ["activity", "Activity", IconActivity],
 ] as const;
 const labels: Record<string, string> = {
   Payment: "Customer payment",
   Split: "Split updated",
   Issue: "Invoice created",
-  Save: "Added to Reserve",
-  Deposit: "Added to Reserve",
+  Save: "Added to reserve",
+  Deposit: "Added to reserve",
+  TopUp: "Funds added",
+  Skipped: "Payment skipped",
   Send: "Sent",
   Transfer: "Sent",
-  Withdraw: "Transferred",
-  Run: "Sent",
+  Withdraw: "Withdrawn from reserve",
+  Run: "Scheduled payment sent",
   Schedule: "Scheduled",
   Cancel: "Cancelled",
   Resume: "Resumed",
@@ -73,23 +79,34 @@ function Activity({ items, invoices = [] }: { items: Entry[]; invoices?: Inv[] }
     <div className="activity">
       {items.length === 0 && <p>Transactions will appear here.</p>}
       {items.map((x) => (
-        <a className="line" key={x.hash} href={explorer(x.hash)} target="_blank" rel="noreferrer">
+        <div className="line activity-row" key={x.hash}>
           <span>
             {label(x)}
             <small>
               {new Date(x.at).toLocaleDateString()}{" "}
-              {x.kind === "Withdraw" ? "· To Business wallet" : x.target ? "· " + short(x.target) : ""}
+              {x.kind === "Withdraw" ? "· To receiving address" : x.target ? "· " + short(x.target) : ""}
             </small>
           </span>
-          <b>{x.amount && fmt(x.amount)} ↗</b>
-        </a>
+          <b>
+            {x.amount && fmt(x.amount)}
+            {x.amount && x.kind !== "Skipped" && <Equivalent amount={x.amount} />}
+          </b>
+          <a className="tx-link" href={explorer(x.hash)} target="_blank" rel="noreferrer" title={x.hash}>
+            {short(x.hash)} ↗
+          </a>
+        </div>
       ))}
     </div>
   );
 }
 export default function App() {
   const route = parsePath(location.pathname);
-  if (route.name === "pay") return <Checkout token={route.token} />;
+  if (route.name === "pay")
+    return (
+      <CurrencyProvider>
+        <Checkout token={route.token} />
+      </CurrencyProvider>
+    );
   return <Dashboard />;
 }
 function Dashboard() {
@@ -105,25 +122,25 @@ function Dashboard() {
 
   const [menu, popup] = useState(false);
   const [panel, show] = useState("");
+  const [reserveId, setReserveId] = useState("");
   const [selected, pick] = useState("");
   const [customer, client] = useState("");
   const [search, filter] = useState("");
   const [editing, edit] = useState<Schedule>();
   const [draft, draftInvoice] = useState(false);
-  const [review, confirm] = useState<{ id: string; target: string; amount: string }>();
   useEffect(() => {
     window.scrollTo(0, 0);
     fail("");
-  }, [panel, review]);
+  }, [panel]);
   function go(id: string) {
     history.pushState({}, "", id === "landing" ? "/" : "/" + id);
     select(id);
+    setReserveId("");
     show("");
     filter("");
     popup(false);
     fail("");
 
-    confirm(undefined);
     window.scrollTo(0, 0);
   }
   useEffect(() => {
@@ -179,7 +196,6 @@ function Dashboard() {
       await work();
       phase("Checking balances…");
       const updated = await load();
-      confirm(undefined);
       show("");
       after?.(updated);
     } catch (e) {
@@ -333,8 +349,8 @@ function Dashboard() {
         data={d}
         busy={busy}
         cancel={ready ? () => show("") : undefined}
-        save={(rules, name) =>
-          action({ kind: "Split", rules, name }, () => {
+        save={(rules, name, reserves) =>
+          action({ kind: "Split", rules, name, reserves }, () => {
             if (!ready) go("home");
           })
         }
@@ -348,12 +364,10 @@ function Dashboard() {
   const smart = main === d.contract;
   const plans = d.schedules.filter((x) => !x.closed).sort((a, b) => a.due - b.due);
   const next = plans.find((s) => !s.paused);
-  const hasReserve = d.rules.some((r) => r.save) || BigInt(d.reserve) > 0n || plans.length > 0;
+  const hasReserve = d.reserves.length > 0;
+  const activeReserve = d.reserves.find((r) => r.id === reserveId);
   const find = (s: string) => s.toLowerCase().includes(search.trim().toLowerCase());
-  const title =
-    view === "wallet"
-      ? "Business wallet"
-      : views.find((x) => x[0] === view)?.[1] || (view === "safety" ? "Security" : "Settings");
+  const title = views.find((x) => x[0] === view)?.[1] || (view === "safety" ? "Security" : "Settings");
   const price = (i: Inv) => (i.quote ? i.quote.local + " " + i.quote.currency : fmt(i.amount));
   const links = panel === "links";
   const addCustomer = () => {
@@ -421,8 +435,9 @@ function Dashboard() {
   const descriptions: Record<string, string> = {
     payments: "Create and track invoices and payment links.",
     customers: "Manage your customers and their payment history.",
-    wallet: "Manage your funds and how incoming payments are distributed.",
-    reserve: "Keep money aside and access it whenever you need it.",
+    transfers: "Send XLM now or schedule payments from your available balance or a reserve.",
+    reserves: "Set money aside automatically or save towards a goal.",
+    activity: "Track your payments and transfers. Select a transaction hash to view it on Stellar.",
   };
   const viewTitle = (
     <div className="panel-heading workspace-title">
@@ -459,7 +474,7 @@ function Dashboard() {
             {links ? "New payment link" : "New invoice"}
           </button>
         )}
-        {["wallet", "reserve"].includes(view) && (
+        {["transfers", "reserves", "activity"].includes(view) && (
           <button className="btn" onClick={() => run(() => post("sync"))}>
             Refresh
           </button>
@@ -478,26 +493,56 @@ function Dashboard() {
           Edit split
         </button>
       </div>
-      <Distribution rules={d.rules} addresses={view === "wallet"} />
-    </section>
-  );
-  const reserve = (
-    <section className="glass sheet">
-      <div>
-        <span className="eyebrow">Available</span>
-        <strong className="big">{fmt(d.reserve)}</strong>
-      </div>
-      <div className="btn-row">
-        <button className="btn" onClick={() => show("move")}>
-          Transfer between balances
-        </button>
-        <button className="btn" onClick={() => show("send")}>
-          Send to a recipient
-        </button>
-      </div>
+      <Distribution rules={d.rules} addresses={view === "transfers"} />
     </section>
   );
   function content() {
+    if (panel === "businessDetails")
+      return (
+        <section className="glass sheet focused compact">
+          <div className="panel-heading">
+            <h2>Business details</h2>
+            <button className="plain" onClick={() => show("")}>
+              Cancel
+            </button>
+          </div>
+          <form
+            onSubmit={(e) => {
+              const name = String(formData(e).name).trim();
+              if (!name) return fail("Enter your business name.");
+              action({ kind: "Split", name, rules: d.rules, reserves: d.reserves });
+            }}
+          >
+            <label>
+              Business name
+              <input name="name" defaultValue={d.name} autoComplete="organization" maxLength={80} required />
+            </label>
+            <small>Customers see this name when they open a payment link or invoice.</small>
+            <button className="btn primary">Authorize with passkey</button>
+          </form>
+        </section>
+      );
+
+    if (panel === "newReserve" || (panel === "editReserve" && activeReserve))
+      return (
+        <ReserveEditor
+          data={d}
+          existing={panel === "editReserve" ? activeReserve : undefined}
+          busy={busy}
+          cancel={() => show(panel === "editReserve" ? "reserveDetail" : "")}
+          save={(reserves, rules) => action({ kind: "Split", rules, reserves, name: d.name })}
+        />
+      );
+    if (panel === "reserveDetail" && activeReserve)
+      return (
+        <>
+          <ReserveDetail data={d} fund={activeReserve} open={show} schedule={() => schedule()} />
+          <section className="sheet glass">
+            <h2>Activity</h2>
+            <Activity items={reserveEntries(d, activeReserve.id)} />
+          </section>
+        </>
+      );
     if (panel === "new")
       return (
         <InvoiceEditor
@@ -519,33 +564,20 @@ function Dashboard() {
           />
         </section>
       );
-    if (review)
-      return (
-        <section className="sheet glass focused compact">
-          <h2>Review scheduled payment</h2>
-          <Steps step={busy ? 2 : 1} labels={["Schedule", "Review", "Authorize"]} />
-          <strong className="big">{review.amount} XLM</strong>
-          <small>From Reserve to</small>
-          <code>{review.target}</code>
-          <div className="btn-row">
-            <button className="btn" onClick={() => confirm(undefined)}>
-              Cancel
-            </button>
-            <button className="btn primary" onClick={() => action({ kind: "Run", id: review.id })}>
-              Authorize with passkey
-            </button>
-          </div>
-        </section>
-      );
-    if (["move", "send", "transfer", "schedule"].includes(panel))
+    if (["save", "withdraw", "send", "transfer", "schedule", "topup"].includes(panel))
       return (
         <Money
           panel={panel}
+          initialReserve={view === "reserves" ? activeReserve?.id : undefined}
           edit={panel === "schedule" ? editing : undefined}
           data={d}
           busy={busy}
-          cancel={() => show("")}
-          confirm={(v) => (v.kind === "Deposit" ? run(() => deposit(phase, v.amount, main)) : action(v))}
+          cancel={() => show(view === "reserves" && activeReserve ? "reserveDetail" : "")}
+          confirm={(v) =>
+            v.kind === "Deposit" || v.kind === "TopUp"
+              ? run(() => deposit(phase, v.amount, main, v.reserveId))
+              : action(v)
+          }
         />
       );
     if (panel === "detail" && inv) {
@@ -577,6 +609,7 @@ function Dashboard() {
             <div className="stack">
               <h2>{inv.customer}</h2>
               <strong className="big">{price(inv)}</strong>
+              {!inv.quote && <Equivalent amount={inv.amount} />}
               {inv.quote && (
                 <small>
                   {inv.status === "paid" ? "Paid" : "Estimated at issue"} · {fmt(inv.amount)}
@@ -588,7 +621,15 @@ function Dashboard() {
                 {inv.due ? " · Due " + inv.due : ""}
               </p>
               {inv.note && <p>{inv.note}</p>}
-              <Distribution rules={inv.rules} amount={inv.amount} />
+              <Distribution
+                rules={inv.rules}
+                amount={inv.amount}
+                reserves={d.reserves}
+                allocations={!inv.reusable ? settled[0]?.allocations : undefined}
+              />
+              {inv.status === "open" && inv.rules.some((r) => r.save) && (
+                <small>Actual amounts depend on the reserve balances at checkout.</small>
+              )}
               <Hash value={inv.hash} label={inv.reusable ? "Link on Stellar" : "Invoice on Stellar"} />
               {settled.map((x) => (
                 <Hash key={x.hash} value={x.hash} label={"Paid " + fmt(x.amount)} />
@@ -627,7 +668,7 @@ function Dashboard() {
             hasReserve={hasReserve}
             go={go}
             schedule={() => {
-              go("reserve");
+              go("transfers");
               schedule();
             }}
             refresh={() => run(() => post("sync"))}
@@ -647,6 +688,7 @@ function Dashboard() {
               <div>
                 <small>Total received before splits</small>
                 <strong>{fmt(sum(payments))}</strong>
+                <Equivalent amount={sum(payments)} />
               </div>
               <div>
                 <small>Unpaid invoices</small>
@@ -742,24 +784,35 @@ function Dashboard() {
         </>
       );
     }
-    if (view === "wallet")
+    if (view === "transfers")
       return (
         <>
           {viewTitle}
           <div className="ledger-grid">
             <section className="sheet glass">
               <div>
-                <span className="eyebrow">{smart ? "Pay4All wallet" : "External wallet"}</span>
+                <span className="eyebrow">Available</span>
                 <strong className="big">{fmt(d.business)}</strong>
+                <Equivalent amount={d.business} primary />
               </div>
               <div>
+                {d.external !== undefined && (
+                  <>
+                    <small>External wallet</small>
+                    <b>{fmt(d.external)}</b>
+                    <Equivalent amount={d.external} />
+                  </>
+                )}
                 <small>Receiving address</small>
                 <Address value={main} />
               </div>
               <div className="btn-row">
-                {smart && (
-                  <button className="btn primary" onClick={() => show("transfer")}>
-                    Send XLM
+                <button className="btn primary" onClick={() => show("transfer")}>
+                  Send XLM
+                </button>
+                {!smart && (
+                  <button className="btn" onClick={() => show("topup")}>
+                    Add funds
                   </button>
                 )}
                 {smart && !d.funded && (
@@ -776,41 +829,17 @@ function Dashboard() {
                   </button>
                 )}
               </div>
-              <button className="plain" onClick={() => go("reserve")}>
-                View Reserve →
+              <button className="plain" onClick={() => go("reserves")}>
+                View reserves →
               </button>
             </section>
             {split}
-          </div>
-          <section className="sheet glass">
-            <h2>Activity</h2>
-            <Activity invoices={d.invoices} items={d.history} />
-          </section>
-        </>
-      );
-    if (view === "reserve")
-      return (
-        <>
-          {viewTitle}
-          <div className="home-layout">
-            {reserve}
-            <section className="sheet glass">
-              <h2>Automatic split</h2>
-              <p>
-                {d.rules.some((r) => r.save)
-                  ? d.rules.find((r) => r.save)!.bps / 100 + "% of each new payment goes to Reserve."
-                  : "Choose how much of each payment to set aside."}
-              </p>
-              <button className="btn" onClick={() => show("split")}>
-                Edit split
-              </button>
-            </section>
           </div>
           <section className="glass sheet">
             <div className="panel-heading">
               <div>
                 <h2>Scheduled payments</h2>
-                <p>Set up recurring payments and approve each one when it’s due.</p>
+                <p>Approve once with your passkey. Each payment uses only the balance you choose.</p>
               </div>
               <button className="btn primary" onClick={() => schedule()}>
                 Schedule payment
@@ -822,24 +851,24 @@ function Dashboard() {
                 <div className="line">
                   <span>
                     <b>{s.label}</b>
+                    <small>From {sourceFor(d, s.reserveId).name}</small>
                     <small>
                       {s.paused ? "Paused" : s.cadence + " · " + new Date(s.due * 1000).toLocaleString()}
                     </small>
                   </span>
-                  <b>{fmt(s.amount)}</b>
+                  <span>
+                    <b>{fmt(s.amount)}</b>
+                    <Equivalent amount={s.amount} />
+                  </span>
                 </div>
                 <Address value={s.recipient} />
-                {BigInt(s.amount) > BigInt(d.reserve) && (
-                  <p>Short by {fmt(BigInt(s.amount) - BigInt(d.reserve))}</p>
+                {BigInt(s.amount) > BigInt(sourceFor(d, s.reserveId).balance) && (
+                  <p>
+                    Add {fmt(BigInt(s.amount) - BigInt(sourceFor(d, s.reserveId).balance))} before the due
+                    date to avoid a skipped payment.
+                  </p>
                 )}
                 <div className="btn-row">
-                  <button
-                    className="btn primary"
-                    disabled={s.paused || s.due * 1000 > Date.now() || BigInt(s.amount) > BigInt(d.reserve)}
-                    onClick={() => confirm({ id: s.id, target: s.recipient, amount: raw(s.amount) })}
-                  >
-                    Send now
-                  </button>
                   <button className="btn" onClick={() => schedule(s)}>
                     Edit
                   </button>
@@ -856,29 +885,32 @@ function Dashboard() {
               </div>
             ))}
           </section>
-          <section className="sheet glass">
-            <h2>Reserve activity</h2>
-            <Activity
-              items={d.history
-                .filter(
-                  (x) =>
-                    ["Run", "Send", "Deposit", "Save", "Withdraw"].includes(x.kind) ||
-                    (x.allocations && d.invoices.find((i) => i.id === x.invoice)?.rules.some((r) => r.save)),
-                )
-                .map((x) =>
-                  x.allocations
-                    ? {
-                        ...x,
-                        kind: "Save",
-                        amount:
-                          x.allocations[
-                            d.invoices.find((i) => i.id === x.invoice)!.rules.findIndex((r) => r.save)
-                          ],
-                      }
-                    : x,
-                )}
-            />
-          </section>
+        </>
+      );
+    if (view === "reserves")
+      return (
+        <>
+          {viewTitle}
+          <Reserves
+            data={d}
+            create={() => {
+              setReserveId("");
+              show("newReserve");
+            }}
+            open={(id) => {
+              setReserveId(id);
+              show("reserveDetail");
+            }}
+          />
+        </>
+      );
+    if (view === "activity")
+      return (
+        <>
+          {viewTitle}
+          <div className="overview history-page">
+            <RecentActivity data={d} labels={labels} go={go} full />
+          </div>
         </>
       );
     if (view === "safety")
@@ -915,7 +947,8 @@ function Dashboard() {
             )}
           </section>
           <section className="sheet glass">
-            <h2>Reserve limit</h2>
+            <h2>Reserve transfer limit</h2>
+            <p>This applies to withdrawals, transfers and scheduled payments from every reserve.</p>
             <form onSubmit={(e) => action({ kind: "Limit", ...formData(e) })}>
               <label>
                 Maximum per transfer (XLM) · 0 for no limit
@@ -929,25 +962,76 @@ function Dashboard() {
     return (
       <>
         {viewTitle}
-        <section className="glass sheet">
-          <h2>{d.name}</h2>
-          <div className="btn-row">
-            <button className="btn" onClick={() => show("split")}>
-              Business details & split
-            </button>
-            <button className="btn" onClick={() => go("safety")}>
-              Security
-            </button>
-            <button className="btn" onClick={() => downloadCsv().catch((e) => fail(reason(e)))}>
-              Download CSV
-            </button>
-            <button className="btn" onClick={logout}>
-              Sign out
-            </button>
+        <section className="glass preferences" aria-label="Workspace settings">
+          <div className="pref-group">
+            <h2>Business</h2>
+            <div>
+              <span>
+                <b>{d.name}</b>
+                <small>Business name</small>
+              </span>
+              <button className="plain" onClick={() => show("businessDetails")}>
+                Edit details
+              </button>
+            </div>
+            <div>
+              <span>
+                <b>Receiving address and payment split</b>
+                <Address value={main} />
+                <small>{d.rules.map((r) => r.label + " " + r.bps / 100 + "%").join(" · ")}</small>
+              </span>
+              <button className="plain" onClick={() => show("split")}>
+                Edit split
+              </button>
+            </div>
+          </div>
+          <div className="pref-group">
+            <h2>Preferences</h2>
+            <div>
+              <span>
+                <b>Display currency</b>
+                <small>Show current estimates alongside XLM on this device.</small>
+              </span>
+              <CurrencyPicker />
+            </div>
+            <div>
+              <span>
+                <b>Transaction history</b>
+                <small>Download a record of your payments and transfers.</small>
+              </span>
+              <button className="plain" onClick={() => downloadCsv().catch((e) => fail(reason(e)))}>
+                Download CSV
+              </button>
+            </div>
+          </div>
+          <div className="pref-group">
+            <h2>Account</h2>
+            <div>
+              <span>
+                <b>Security</b>
+                <small>Account recovery, transfer limits and emergency freeze.</small>
+              </span>
+              <button className="plain" onClick={() => go("safety")}>
+                Manage security
+              </button>
+            </div>
+            <div>
+              <span>
+                <b>Current session</b>
+                <small>Sign out of Payllar on this device.</small>
+              </span>
+              <button className="plain" onClick={logout}>
+                Sign out
+              </button>
+            </div>
           </div>
         </section>
       </>
     );
   }
-  return frame(<main className="window">{content()}</main>);
+  return frame(
+    <CurrencyProvider>
+      <main className="window">{content()}</main>
+    </CurrencyProvider>,
+  );
 }

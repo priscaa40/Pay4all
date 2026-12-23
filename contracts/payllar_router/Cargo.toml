@@ -1,0 +1,16 @@
+[package]
+name = "payllar-router"
+version = "0.1.0"
+edition = "2021"
+description = "Payllar: Protocol 30 Business Checkout, Muxed Invoice Router, Auto-Split, Multi-Oracle Price Guard, Recurring Payouts & Post-Quantum ML-DSA Recovery"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+payllar-price-feed = { path = "../price_feed" }
+fips204 = "0.5.2"

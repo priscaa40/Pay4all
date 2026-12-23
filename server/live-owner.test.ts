@@ -26,7 +26,7 @@ function startServer(env: NodeJS.ProcessEnv, port: number): ChildProcess {
       ...process.env,
       ...env,
       PORT: String(port),
-      PAY4ALL_STORE_PATH: `/tmp/pay4all-access-${port}.json`,
+      PAYLLAR_STORE_PATH: `/tmp/payllar-access-${port}.json`,
       HOST: "127.0.0.1",
       VERCEL: "",
     },
@@ -47,7 +47,7 @@ function stopServer(child: ChildProcess) {
 test("legacy signing keys and owner headers cannot bypass a workspace passkey", async (t) => {
   const port = 3464,
     child = startServer(
-      { PAY4ALL_OWNER_PASSKEY_HEX: PASSKEY_HEX, OWNER_SECRET: Keypair.random().secret() },
+      { PAYLLAR_OWNER_PASSKEY_HEX: PASSKEY_HEX, OWNER_SECRET: Keypair.random().secret() },
       port,
     );
   t.after(() => stopServer(child));
@@ -56,7 +56,7 @@ test("legacy signing keys and owner headers cannot bypass a workspace passkey", 
   for (const path of ["prepare", "approve", "submit", "fund", "deposit", "setup"]) {
     const res = await fetch(root + "/api/" + path, {
       method: "POST",
-      headers: { "content-type": "application/json", origin: root, "x-pay4all-session": "owner" },
+      headers: { "content-type": "application/json", origin: root, "x-payllar-session": "owner" },
       body: "{}",
     });
     assert.equal(res.status, 400);

@@ -2,12 +2,12 @@ use soroban_sdk::{contracterror, contracttype, Address, Bytes, BytesN, String, S
 
 pub const BPS_DENOMINATOR: u32 = 10_000;
 pub const MAX_SPLIT_RULES: u32 = 8;
-pub const PQ_CONTEXT: &[u8] = b"pay4all:pq-guardian:v1";
+pub const PQ_CONTEXT: &[u8] = b"payllar:pq-guardian:v1";
 
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
-pub enum Pay4AllError {
+pub enum PayllarError {
     AlreadyInitialized = 1,
     NotInitialized = 2,
     InvalidSplitRules = 3,

@@ -1,6 +1,6 @@
 use soroban_sdk::{contracttype, symbol_short, Address, Env, Symbol, Vec};
 
-use crate::types::{DataKey, FeedReading, OracleConfig, OracleHealth, Pay4AllError};
+use crate::types::{DataKey, FeedReading, OracleConfig, OracleHealth, PayllarError};
 
 /// SEP-40 compatible price struct returned by external feed contracts.
 #[contracttype]
@@ -31,15 +31,15 @@ fn median_of_three(a: i128, b: i128, c: i128) -> i128 {
 /// Evaluate all 3 independent price feeds via cross-contract calls.
 /// Checks: missing/non-positive price, staleness (> max_age_secs), and outlier deviation (> max_deviation_bps).
 /// If unhealthy, trips and persists the on-chain circuit breaker so settlement is blocked.
-pub fn evaluate_and_guard(env: &Env, persist_trip: bool) -> Result<OracleHealth, Pay4AllError> {
+pub fn evaluate_and_guard(env: &Env, persist_trip: bool) -> Result<OracleHealth, PayllarError> {
     let cfg: OracleConfig = env
         .storage()
         .instance()
         .get(&DataKey::OracleConfig)
-        .ok_or(Pay4AllError::NotInitialized)?;
+        .ok_or(PayllarError::NotInitialized)?;
 
     if cfg.feeds.len() != 3 {
-        return Err(Pay4AllError::InvalidOracleConfig);
+        return Err(PayllarError::InvalidOracleConfig);
     }
 
     let now = env.ledger().timestamp();

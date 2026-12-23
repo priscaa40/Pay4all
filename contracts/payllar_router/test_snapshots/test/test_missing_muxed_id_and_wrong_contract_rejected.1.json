@@ -80,22 +80,16 @@
           "function": {
             "contract_fn": {
               "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYRE5",
-              "function_name": "create_recurring",
+              "function_name": "create_invoice",
               "args": [
                 {
-                  "symbol": "PAYROLL"
+                  "string": "Muxed Validation"
                 },
                 {
-                  "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
+                  "i128": "1000000000"
                 },
                 {
-                  "i128": "2500000000"
-                },
-                {
-                  "u64": "60"
-                },
-                {
-                  "bool": true
+                  "string": "Must carry muxed invoice id"
                 }
               ]
             }
@@ -105,15 +99,12 @@
       ]
     ],
     [],
-    [],
-    [],
-    [],
     []
   ],
   "ledger": {
     "protocol_version": 30,
     "sequence_number": 0,
-    "timestamp": 1766000060,
+    "timestamp": 1766000000,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -498,10 +489,10 @@
               "key": {
                 "vec": [
                   {
-                    "symbol": "Recurring"
+                    "symbol": "Invoice"
                   },
                   {
-                    "u64": "1"
+                    "u64": "1001"
                   }
                 ]
               },
@@ -510,26 +501,26 @@
                 "map": [
                   {
                     "key": {
-                      "symbol": "active"
-                    },
-                    "val": {
-                      "bool": true
-                    }
-                  },
-                  {
-                    "key": {
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "2500000000"
+                      "i128": "1000000000"
                     }
                   },
                   {
                     "key": {
-                      "symbol": "executions"
+                      "symbol": "created_at"
                     },
                     "val": {
-                      "u32": 2
+                      "u64": "1766000000"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "customer"
+                    },
+                    "val": {
+                      "string": "Muxed Validation"
                     }
                   },
                   {
@@ -537,39 +528,45 @@
                       "symbol": "id"
                     },
                     "val": {
-                      "u64": "1"
+                      "u64": "1001"
                     }
                   },
                   {
                     "key": {
-                      "symbol": "interval_secs"
+                      "symbol": "memo_note"
                     },
                     "val": {
-                      "u64": "60"
+                      "string": "Must carry muxed invoice id"
                     }
                   },
                   {
                     "key": {
-                      "symbol": "label"
+                      "symbol": "paid"
                     },
                     "val": {
-                      "symbol": "PAYROLL"
+                      "bool": false
                     }
                   },
                   {
                     "key": {
-                      "symbol": "next_due_at"
+                      "symbol": "paid_at"
                     },
                     "val": {
-                      "u64": "1766000120"
+                      "u64": "0"
                     }
                   },
                   {
                     "key": {
-                      "symbol": "recipient"
+                      "symbol": "payer"
+                    },
+                    "val": "void"
+                  },
+                  {
+                    "key": {
+                      "symbol": "settled_median_price"
                     },
                     "val": {
-                      "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
+                      "i128": "0"
                     }
                   }
                 ]
@@ -652,7 +649,7 @@
                         ]
                       },
                       "val": {
-                        "u64": "1001"
+                        "u64": "1002"
                       }
                     },
                     {
@@ -664,7 +661,7 @@
                         ]
                       },
                       "val": {
-                        "u64": "2"
+                        "u64": "1"
                       }
                     },
                     {
@@ -735,7 +732,7 @@
                         ]
                       },
                       "val": {
-                        "bytes": "1d9dd3da0faaaabe40a9fa91bacb495137458d2e7966e74a27bd3086f5e73aaf800c0768a24b9078a08489dfc7944d462aed2938f0c65c490131b5bafe987edd2dafe206b59bf39c94bb0fd61f81700b8f915bebec4ca017b447e10818c60c14d363e8e641f0d251b82edde19f2cadf2b7fadef7496706a88dcf2c12cd0036df337e21b4e4bd8c8aedb75b3fef1f071eb88f937d982cd054a0bf69e682038713ed40d6f3c06e6017eb79fa4048fafd7a0c77138252e0c20e8e42e248ae5c9273d2c65249f2f1ab87e161ef8930b3a4bb46ba735c5e6bd3a91ea9336b0c38558c379ec58eacec7444336dfb07f5aa0500a42644946246348ba760c100d3c933e74675b5a51cbbefc16f919a241ba666f3eb6b95c58332b527a0feb34a9ccdd7453189887eaf7a9439cf57c29b255c49b349186f13dc3d22302728d5cea5b88a5519c2d1ded485df80e650fa46735d72ae038a873e55c6aaee1d0b270e214c3204480d74acd0285dfeae4ae2d54bcda2d443ad8850ffa77a42a11c7f8be7ae9101860fa8e924c839b5a5274964dc67c0136026b333d0912f96d1fa260356769ee76142e6c8634d5ee19119e7615e3eb47aadd61970ce6befd6345fc7d770f86f75e48cb7b19366d468bfcefbecf8a8e5ffe2ea35891a56718af7346ea85ef8a9b856139ddbdad585bd9c1a1a8858bd584284f7c19a19252ee8ecd96b940cfd0a36ae66c89a74c9813e64a04a8ae8de9b9b59f91cc2e712dc79b63ea322219d17821e667c34a566e8baf194e31c393650172bd0912414cf4b7bbd11901797bfe9b468b5a31b52a0c44b171a9964f61b814b0498b89a8f45425c5e9d2b5de662423f778111398344b0f804620b06ce89e347d475ff77c6a91499ce046771bdf773136efad3802a00f8b8915be62c3f8a2eac55e2a984e671fb0d4c1906784ec74551cf9d672ab665e04a8fee9942835d2676abec1fd69b779ad399f384cd36c7535199fb0189515f8619d8c710af6206e2ef2af741bc28cbf0a9d90c090a7e17a8eac41c98477ad25761e772064e96c57c4cb682e88848b163c64bfa75b46be32c1d84fc9a8c5771643f48d9de11b330f582a9a366d2674534a4e67b8bc74ea960ca106a709e53255e78891758d3ac488a77e0849cd2e94209bf08669cc69d573f479fe1aba9d9a6b845085c3a59bd63de2adb706be5c0434146c040b59ca123af8ea64a88b8bcd549920ddc791619226ee6d3e668b9e76e66b00e9baa3b364b58f05347161c0e9ff6b9316991cceb6a603ae92871610669739d120818441ed9dba5d825a3c04b2b69063f5b87f1b79dba8bdb1bee91600baab5236e6346c3e21f54dd9ef898d678ed114486b13ab8b678508bc041db555cc18b67358a36b49514d76380391a0f827b16dbef370da4750f80305d178649ae2f639f6d0ea3e6bf47491d619f46a9b99edbeabbc6a19201aaec70bf281dfbf8f9825d7b7c7a7149c8765952281554a8c934d0d8ddad5183338e3af44239d7bfa34c6965547213b65077591774116b007ac45789dcbb1f977ff7026b0ef54f9019b02a96d47defc94240f0be220502549838735fec4475bbd7c517e02e28bb148a8c1ce279d9ec1d3cd3e2e5a37094e48e81103064840d0934169010ed3fad7de47eda692e864d672e14b11405e41b9a196afe7f252774d4ac577f79eec4b139d6423d2c12b7a6687f03dfbeaaf4f640f8965bc8a0e41b5a318439d1fbfb7695d7c20f6b563cb5bb252883a0214b4d21fa5761899af5b96882eaa4641afaf8d85cc8d4b730bb89b6d9609f3cb329ddaecf50a99cb22c72f00595f4cf453f8a58a017eca9137bcd88ecb2"
+                        "bytes": "255b98ceb579a134a1b376c52996ff1ff626f8376f70a604f0458913227451f90d04ab1103b104ee79dfe80ef55092c1742b3c542819e84d164a5e794bff0b593a72476eff72107b6ce0e5877eac33d5253210ffa6bf4942bd9a450307b64219c9335941c61883f32bf0a65c48d8a5fe117ba152465c048cab7c4e7951f294f86b00e6ef81b54cc447e9f0ef132823bed99b84da08a18ea6a9d90cc8d28c29866d648c6f9ac50fd4d30b37be8a767a4a7b9f90cfaa54340b2a0b5c94d9e585c76b60ff5af6243d72d615dd7e109b5a3d6eb8de8e077e61413a4e00e8e7028443ef287a5767444095e3cc4ab02f00ae16d5f0bf3e97fb95b7794136d6b765fe1403469b3effbd98d6e95867a9202e703e33d52f09fafc67a842cc2c17b6dc5e451f0b6bf457480deb79f20305c84d853464811a5ab84fe8ed2b997f976ecc15b69fdbc8cef1f5204cab7cfb43cd7faa79b257d2d9fd2f4c175ae8d4880fa190755a245de7b5f90ad581a072b9b527d86052fe9658178ac8d036836a3329b6495c2ede17821ebbadc7b0913311b05af846866a9b57056eb9c8c7e5f2472c81fe447ac7a280d84e3edbab234a4c6009ba63b3d845d1d4ebefd10e9ddd0244ac735876931b7ded8dc49d7bae7b0d7d7235ec359b98827fc821bb3dde262fffed28e83bf0b2a3378eecdedd3211080870c7aab6c1298b6cb32fc4dc2e4494a1818b3ff5656cd68873442e2a393c326dc1997c04731761868757ce75e0fb4e9b26ed3ccbcd9198c22c90aceadbb3cc5c6c454fb0865b73be4f8296add122d9dcfcbcc904af2fa87044431a7fd294dce41715c805eecfba9ac63d4a3139750652cf7af08d9204e3cd1ecd45435ebf1c4f89414b8d2c9dbfbf5c48a643de61b13f38fce8f4d52105667546fdd794ad69f825e321aa87552634d9f47abb83b856ff661ea46040f95bdaebbba36f1d8be74b77f0c45064db7be19872ca3c98bdcc616ed33fbbcbcd84be0544f81bcd666351195dd0255529c1c8999d361db323e9fac95e6e43bf927eab1289e69591157ceffdd0377484c52b4eb8a0e245922b7b4dc96650fc18992680aa25d95ce2ca5d80e27d8aa93eff65fad9d582e283306ee4379ee99bb6d806aa078cd5fcff3e6aac539e1ce63dc0d64c7c2d06975ae98cab548c28e65fd2be5aecb1796360eefa0541b4698fa4011b8088fc0e7f9dcfa0af065daa06944ba2ec2e4cf67a80760ff14d20b844877c6ee564c6a7112f561bc857f69e654f3f4002c1d7fa5d761e874f8f1487648297db8b61f21756c15cb23c7369f04deb4faf388cf418cb99aed27de9dd5f144ebf2924b35cc326c45bf02c49bd7416bf14d9a051055508475ab084399b9af6d08fb8d8f017917083c22a30f6e3542aef5e15b4b29abe889e0cb96e580e84c1eba30ad5f5456a9c6c22e7e7d7795a1bcc12a8dcd9fa8574485a5a38594ec825a197c0a0daf93129dc28da1a34e516809a02590ac1c0d0459a2aa0c8f07c8f6e5a99ef027eb56bbc2bda0f34be06390c7ff641e57613aa73efa20a29547a4ba60d52b325b83598b79940dd594c99ef8a4a3fa41e3ec3d5e59d78374690b0a1c1f3caf1bc6a685b83bbcb7ef83c46c2183b77baae73e8d48fb77c97a45b2fc0d4d66b6e7428143b84d5eb7a59b8cf056864ccfd7243f29ab5030ece6f4f9ab5eb2df39e8a0ac65d107da265cfb62a06c07123f8700fc6b7d9066878b717cc1ed8c5a27bf069435718757096b1006e1944e1dfe095fea4d4f47505e32724e7c71266b2b895c7b2127306dbe576ee5970fd3c6f52ec433a4ed8489dee6502b11191e83200678e8544669b622eda7193d8"
                       }
                     },
                     {
@@ -957,58 +954,6 @@
                     "symbol": "Balance"
                   },
                   {
-                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
-                  }
-                ]
-              },
-              "durability": "persistent",
-              "val": {
-                "map": [
-                  {
-                    "key": {
-                      "symbol": "amount"
-                    },
-                    "val": {
-                      "i128": "5000000000"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "authorized"
-                    },
-                    "val": {
-                      "bool": true
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "clawback"
-                    },
-                    "val": {
-                      "bool": false
-                    }
-                  }
-                ]
-              }
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 518400
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CD3FXVGYSLQFFTW3UH6WFF2OKZH7VERGZJZAMJHTGHBWO4F6URWEJL23",
-              "key": {
-                "vec": [
-                  {
-                    "symbol": "Balance"
-                  },
-                  {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYRE5"
                   }
                 ]
@@ -1021,7 +966,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "45000000000"
+                      "i128": "50000000000"
                     }
                   },
                   {

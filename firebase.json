@@ -1,6 +1,6 @@
 {
   "hosting": {
-    "site": "pay4all-stellar",
+    "site": "payllar",
     "public": "public",
     "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
     "headers": [

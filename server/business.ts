@@ -18,10 +18,12 @@ import {
   proof,
   record,
   rulesXdr,
+  goalsXdr,
+  type Reserve,
   type Rule,
   type V,
 } from "./network.js";
-import { buildMuxedContractAddress, scAddress, scBool, scBytes, scI128, scU64 } from "./stellar.js";
+import { buildMuxedContractAddress, scAddress, scBool, scBytes, scI128, scU32, scU64 } from "./stellar.js";
 export type Customer = { id: string; name: string; email: string; phone: string };
 export type Invoice = {
   customerId?: string;
@@ -40,16 +42,20 @@ export type Invoice = {
 };
 type Quote = { currency: string; local: string };
 export type Schedule = {
+  reserveId?: string;
   id: string;
   label: string;
   recipient: string;
   amount: string;
   due: number;
   cadence: string;
+  anchor: number;
   paused: boolean;
   closed: boolean;
 };
 type Change = {
+  reserveId?: string;
+  reserves?: Reserve[];
   rateSecret?: string;
   kind: string;
   amount?: string;
@@ -81,6 +87,7 @@ export type Attempt = {
   nonce?: string;
 };
 export type Entry = {
+  reserveId?: string;
   scheduleLabel?: string;
   id: string;
   kind: string;
@@ -94,6 +101,7 @@ export type Entry = {
   allocations?: string[];
 };
 export type Business = {
+  reserves: Reserve[];
   contract: string;
   rules: Rule[];
   invoices: Invoice[];
@@ -123,6 +131,51 @@ export function divide(total: string, rules: Rule[]) {
   parts[0] += BigInt(total) - parts.reduce((a, b) => a + b, 0n);
   return parts.map(String);
 }
+export function normalizeReserves(input: Reserve[], previous: Reserve[]) {
+  need(Array.isArray(input), "Check your reserves.");
+  const ids = new Set<string>();
+  const names = new Set<string>();
+  const result = input.map((r) => {
+    const name = String(r.name || "").trim();
+    need(typeof r.id === "string" && /^[1-9]\d{0,14}$/.test(r.id) && !ids.has(r.id), "Check the reserve ID.");
+    need(
+      name &&
+        name.length <= 32 &&
+        !names.has(name.toLowerCase()) &&
+        !["available", "available balance", "receiving address"].includes(name.toLowerCase()),
+      "Choose a unique name for each reserve.",
+    );
+    need(typeof r.target === "string" && /^(0|[1-9]\d{0,14})$/.test(r.target), "Check the target amount.");
+    need(
+      ["continue", "stop", "refill"].includes(r.mode) && (r.target !== "0" || r.mode === "continue"),
+      "Choose how to save after the target.",
+    );
+    need(
+      typeof r.date === "string" &&
+        (!r.date ||
+          (/^\d{4}-\d{2}-\d{2}$/.test(r.date) &&
+            Number.isFinite(Date.parse(r.date)) &&
+            new Date(r.date).toISOString().slice(0, 10) === r.date)),
+      "Check the target date.",
+    );
+    ids.add(r.id);
+    names.add(name.toLowerCase());
+    return { id: r.id, name, target: r.target, date: r.date, mode: r.mode };
+  });
+  need(
+    previous.every((r) => ids.has(r.id)),
+    "Refresh your reserves before saving.",
+  );
+  return result;
+}
+function checkReserves(rules: Rule[], reserves: Reserve[]) {
+  for (const r of rules)
+    if (r.save)
+      need(
+        reserves.some((f) => f.id === r.reserveId && f.name === r.label),
+        "Select a valid reserve for this share.",
+      );
+}
 export function normalizeRules(contract: string, input: Rule[]): Rule[] {
   need(Array.isArray(input) && input.length >= 1 && input.length <= 8, "Choose up to eight destinations.");
   const seen = new Set<string>();
@@ -131,13 +184,14 @@ export function normalizeRules(contract: string, input: Rule[]): Rule[] {
     const recipient = String(row.recipient || "").trim();
     const label =
       i === 0
-        ? "Business wallet"
-        : save
-          ? "Reserve"
-          : String(row.label || "")
-              .trim()
-              .slice(0, 32);
-    need(!save || i > 0, "Business must be the first destination.");
+        ? "Receiving address"
+        : String(row.label || "")
+            .trim()
+            .slice(0, 32);
+    need(
+      !save || (i > 0 && typeof row.reserveId === "string" && /^[1-9]\d{0,14}$/.test(row.reserveId)),
+      "Select a reserve.",
+    );
     need(
       label && Number.isInteger(row.bps) && row.bps > 0 && row.bps <= 10000,
       "Add a name and a positive percentage to each destination.",
@@ -150,9 +204,9 @@ export function normalizeRules(contract: string, input: Rule[]): Rule[] {
         (i > 0 && dest !== contract && StrKey.isValidContract(dest)),
       "Enter a public receiving address for " + label + ".",
     );
-    need(!seen.has(save ? "reserve" : dest), "Each destination must be different.");
-    seen.add(save ? "reserve" : dest);
-    return { label, recipient: dest, save, bps: row.bps };
+    need(!seen.has(save ? "reserve" + row.reserveId : dest), "Each destination must be different.");
+    seen.add(save ? "reserve" + row.reserveId : dest);
+    return { label, recipient: dest, save, bps: row.bps, ...(save && { reserveId: row.reserveId }) };
   });
   need(rows.reduce((sum, r) => sum + r.bps, 0) === 10000, "Shares must add up to 100%.");
   return rows;
@@ -160,17 +214,20 @@ export function normalizeRules(contract: string, input: Rule[]): Rule[] {
 function planXdr(s: Schedule) {
   return record({
     amount: scI128(s.amount),
+    anchor: scU32(s.anchor),
+    cadence: scU32(["daily", "weekly", "monthly"].indexOf(s.cadence) + 1),
     closed: scBool(s.closed),
     dest: scAddress(s.recipient),
     due: scU64(s.due),
+    fund: scU64(s.reserveId ?? "0"),
     paused: scBool(s.paused),
   });
 }
-export function advance(due: number, cadence: string, now: number) {
+export function advance(due: number, cadence: string, now: number, anchor?: number) {
   const date = new Date(due * 1000);
+  const day = anchor ?? date.getUTCDate();
   do {
     if (cadence === "monthly") {
-      const day = date.getUTCDate();
       date.setUTCDate(1);
       date.setUTCMonth(date.getUTCMonth() + 1);
       const end = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
@@ -197,13 +254,21 @@ export async function ownerAction(b: Business, input: any): Promise<Attempt> {
     case "Split": {
       const rows = normalizeRules(contract, input.rules);
       await Promise.all(rows.filter((r) => r.recipient !== contract).map((r) => checkRecipient(r.recipient)));
+      const reserves = normalizeReserves(input.reserves, b.reserves);
+      checkReserves(rows, reserves);
+      need(
+        !b.schedules.some((p) => !p.closed && p.recipient === rows[0].recipient),
+        "Change or cancel payments to this address before making it your receiving address.",
+      );
+      change.reserves = reserves;
       change.rules = rows;
       change.name = text(input.name, 80);
-      op = action("Split", rulesXdr(rows));
+      op = action("Split", rulesXdr(rows), goalsXdr(reserves));
       break;
     }
     case "Issue": {
       const rules = input.rules ? normalizeRules(contract, input.rules) : b.rules;
+      checkReserves(rules, b.reserves);
       if (input.rules)
         await Promise.all(
           rules.filter((r) => r.recipient !== contract).map((r) => checkRecipient(r.recipient)),
@@ -213,7 +278,6 @@ export async function ownerAction(b: Business, input: any): Promise<Attempt> {
       need(reusable || customer, "Choose or add a customer first.");
       const currency = String(input.currency);
       const fiat = currency !== "XLM";
-      need(!reusable || !fiat, "Use XLM for reusable payment links.");
       const estimate = fiat ? await quote(currency, String(input.amount)) : undefined;
       const inv: Invoice = {
         id: numeric(),
@@ -268,6 +332,13 @@ export async function ownerAction(b: Business, input: any): Promise<Attempt> {
     case "Send":
     case "Transfer": {
       const n = amount(input.amount, input.kind === "Limit");
+      const reserveId = ["Save", "Send", "Withdraw"].includes(input.kind)
+        ? String(input.reserveId)
+        : undefined;
+      if (reserveId) {
+        need(b.reserves.some((f) => f.id === reserveId) && state.funds[reserveId], "Choose a reserve.");
+        change.reserveId = reserveId;
+      }
       change.amount = n;
       if (input.kind === "Send" || input.kind === "Transfer") {
         const dest = text(input.target, 60);
@@ -277,34 +348,46 @@ export async function ownerAction(b: Business, input: any): Promise<Attempt> {
         );
         await checkRecipient(dest);
         change.target = dest;
-        op = action(input.kind, scAddress(dest), scI128(n));
+        op = action(input.kind, ...(reserveId ? [scU64(reserveId)] : []), scAddress(dest), scI128(n));
       } else {
-        op = action(input.kind, scI128(n));
+        op = action(input.kind, ...(reserveId ? [scU64(reserveId)] : []), scI128(n));
         if (input.kind === "Withdraw") change.target = b.rules[0].recipient;
       }
       if (["Send", "Withdraw"].includes(input.kind) && BigInt(state.limit) > 0n)
         need(BigInt(n) <= BigInt(state.limit), "This exceeds your Reserve limit.");
       if (["Send", "Withdraw"].includes(input.kind))
-        need(BigInt(n) <= BigInt(state.reserve), "Insufficient funds in Reserve.");
+        need(BigInt(n) <= BigInt(state.funds[reserveId!].balance), "There isn’t enough in this reserve.");
       if (["Save", "Transfer"].includes(input.kind))
-        need(BigInt(n) <= BigInt(state.business), "Insufficient funds in Business.");
+        need(BigInt(n) <= BigInt(state.business), "There isn’t enough in your available balance.");
       break;
     }
     case "Schedule":
     case "Pause":
     case "Resume":
-    case "Cancel":
-    case "Run": {
+    case "Cancel": {
       const old = b.schedules.find((row) => row.id === input.id && !row.closed);
       need(old || (input.kind === "Schedule" && !input.id), "Schedule not found.");
       let s: Schedule;
       if (input.kind === "Schedule") {
+        const reserveId = input.reserveId;
+        if (reserveId !== undefined) {
+          need(
+            b.reserves.some((f) => f.id === reserveId),
+            "Select a payment source.",
+          );
+          need(
+            !BigInt(state.limit) || BigInt(amount(input.amount)) <= BigInt(state.limit),
+            "This payment exceeds your reserve transfer limit.",
+          );
+        }
         s = {
+          reserveId,
           id: old?.id || numeric(),
           recipient: text(input.target, 60),
           amount: amount(input.amount),
           cadence: String(input.cadence),
           due: Number(input.due),
+          anchor: new Date(Number(input.due) * 1000).getUTCDate(),
           paused: false,
           closed: false,
           label: text(input.label, 60),
@@ -313,7 +396,7 @@ export async function ownerAction(b: Business, input: any): Promise<Attempt> {
           s.label &&
             ["daily", "weekly", "monthly"].includes(s.cadence) &&
             Number.isSafeInteger(s.due) &&
-            s.due > 0 &&
+            s.due >= now - 300 &&
             s.due < now + 315360000,
           "Check the schedule and date.",
         );
@@ -325,18 +408,10 @@ export async function ownerAction(b: Business, input: any): Promise<Attempt> {
       } else {
         s = { ...old! };
         if (input.kind === "Cancel") s.closed = true;
-        else if (input.kind !== "Run") s.paused = input.kind === "Pause";
+        else s.paused = input.kind === "Pause";
+        if (input.kind === "Resume" && s.due <= now) s.due = advance(s.due, s.cadence, now, s.anchor);
       }
-      if (input.kind === "Run") {
-        if (BigInt(state.limit) > 0n)
-          need(BigInt(s.amount) <= BigInt(state.limit), "This exceeds your Reserve limit.");
-        need(s.due <= now && !s.paused, "This payment is not due yet.");
-        need(BigInt(s.amount) <= BigInt(state.reserve), "Add funds to Reserve first.");
-        s.due = advance(s.due, s.cadence, now);
-        change.amount = s.amount;
-        change.target = s.recipient;
-        op = action("Run", scU64(s.id), scU64(s.due), scAddress(s.recipient), scI128(s.amount));
-      } else op = action("Schedule", scU64(s.id), planXdr(s));
+      op = action("Schedule", scU64(s.id), planXdr(s));
       change.schedule = s;
       break;
     }
@@ -373,7 +448,7 @@ export async function prepareOwner(b: Business, a: Attempt, response: any) {
     scU64(a.until),
     proof(response),
   );
-  const sponsor = await relay("SPONSOR");
+  const sponsor = await relay("SPONSOR", b.contract);
   const tx = await build(sponsor.publicKey(), call);
   tx.sign(sponsor);
   a.tx = tx.toXDR();
@@ -426,10 +501,16 @@ export async function preparePayment(b: Business, input: any, invoice?: Invoice)
     );
     change = { kind: "Payment", amount: value, target: payer, reference, voidId: invoice.id };
   } else {
-    need(external && payer === b.rules[0]?.recipient, "Connect the saved Business wallet.");
+    need(external && payer === b.rules[0]?.recipient, "Connect the saved Receiving address.");
     const n = amount(input.amount);
-    call = router.call("deposit", scAddress(payer), scI128(n));
-    change = { kind: "Deposit", amount: n, target: payer };
+    const reserveId = input.reserveId;
+    need(
+      (input.destination === "available" && reserveId === undefined) ||
+        (input.destination === "reserve" && b.reserves.some((r) => r.id === reserveId)),
+      "Select a destination.",
+    );
+    call = router.call("deposit", scAddress(payer), scI128(n), scU64(reserveId ?? "0"));
+    change = { kind: reserveId ? "Deposit" : "TopUp", amount: n, target: payer, reserveId };
   }
   const tx = await build(payer, call);
   return {
@@ -442,7 +523,7 @@ export async function preparePayment(b: Business, input: any, invoice?: Invoice)
     signer: external ? "external" : "test",
   };
 }
-export function apply(b: Business, a: Attempt, hash: string) {
+export function apply(b: Business, a: Attempt, hash: string, allocations?: string[]) {
   const c = a.change;
   if (b.history.some((h) => h.hash === hash)) return;
   const row: Entry = {
@@ -452,8 +533,10 @@ export function apply(b: Business, a: Attempt, hash: string) {
     hash,
     amount: c.amount,
     target: c.target,
+    reserveId: c.reserveId ?? c.schedule?.reserveId,
   };
   if (c.rules) b.rules = c.rules;
+  if (c.reserves) b.reserves = c.reserves;
   if (c.backup) b.backup = true;
   if (c.kind === "Fund") b.funded = true;
   if (c.invoice) {
@@ -473,7 +556,14 @@ export function apply(b: Business, a: Attempt, hash: string) {
       if (!inv.reusable) inv.status = "paid";
       row.funded = a.signer === "test";
       row.reference = c.reference;
-      row.allocations = divide(c.amount!, inv.rules);
+      need(
+        allocations &&
+          allocations.length === inv.rules.length &&
+          allocations.every((n) => /^\d+$/.test(n)) &&
+          allocations.reduce((sum, n) => sum + BigInt(n), 0n) === BigInt(c.amount!),
+        "The network did not confirm the payment split.",
+      );
+      row.allocations = allocations;
       if (!inv.reusable) inv.amount = c.amount!;
     } else inv.status = "void";
     if (inv.status !== "open") delete b.rateKeys[inv.id];

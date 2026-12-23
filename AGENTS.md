@@ -1,6 +1,6 @@
-# Pay4All
+# Payllar
 
-Pay4All runs on Stellar Testnet. Each business uses the Soroban contract in `contracts/business` for passkey approvals, invoice splits, Reserve, schedules and ML-DSA-44 recovery. The API and web app use the same Testnet workflow in development and on Firebase.
+Payllar runs on Stellar Testnet. Each business uses the Soroban contract in `contracts/business` for passkey approvals, invoice splits, Reserve, schedules and ML-DSA-44 recovery. The API and web app use the same Testnet workflow in development and on Firebase.
 
 - Use real network transactions. Do not add simulated data, old compatibility routes or substitute results when integrations fail.
 - Never commit .env files, Stellar secret keys or ML-DSA private keys. Deployment manifests must contain public data only.

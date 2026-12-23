@@ -20,6 +20,9 @@ import { isoCBOR } from "@simplewebauthn/server/helpers";
 import { fundWithFriendbot, scAddress, scBool, scBytes, scI128, scSymbol, scU32, scU64 } from "./stellar.js";
 export const network = Networks.TESTNET;
 const node = new rpc.Server("https://soroban-testnet.stellar.org");
+export async function latestLedgerTime() {
+  return Number((await node.getLatestLedger()).closeTime);
+}
 export const token = Asset.native().contractId(network);
 export const sha = (x: Uint8Array | string) => createHash("sha256").update(x).digest();
 export type V = xdr.ScVal;
@@ -74,18 +77,17 @@ export class InputError extends Error {}
 export async function checkRecipient(address: string) {
   if (StrKey.isValidEd25519PublicKey(address)) return checkAccount(address);
   if (!StrKey.isValidContract(address))
-    throw new InputError("Enter a Stellar account (G…) or a Pay4All wallet (C…).");
+    throw new InputError("Enter a valid Stellar or Payllar receiving address.");
   const expected = JSON.parse(readFileSync("deployments/business.json", "utf8")).wasmHash;
   const code = await node.getContractWasmByContractId(address).catch(() => null);
   if (!code || sha(code).toString("hex") !== expected)
     throw new InputError(
-      "This address isn’t a supported Pay4All wallet on Testnet. Check the recipient’s address.",
+      "This address isn’t a supported Payllar wallet on Testnet. Check the recipient’s address.",
     );
   await balances(address);
 }
 export async function checkAccount(address: string) {
-  if (!StrKey.isValidEd25519PublicKey(address))
-    throw new InputError("Enter a valid Stellar public address starting with G.");
+  if (!StrKey.isValidEd25519PublicKey(address)) throw new InputError("Enter a valid Stellar public address.");
   try {
     await node.getAccount(address);
   } catch {
@@ -99,20 +101,24 @@ export async function checkAccount(address: string) {
 // Disposable Testnet identities only. A prepared envelope contains the
 // signature, so another instance can submit it without possessing the key.
 const keys = new Map<string, Promise<Keypair>>();
-export async function relay(kind: "SPONSOR" | "PAYER") {
-  const local = process.env.PAY4ALL_STORE !== "firestore" && process.env["PAY4ALL_TESTNET_" + kind];
+// Each business and the scheduler get independent transaction sequences.
+// All keys are disposable Testnet channels. No business funds are held here.
+export async function relay(kind: "SPONSOR" | "PAYER", channel = "") {
+  const slot = kind + ":" + channel;
+  const local = process.env.PAYLLAR_STORE !== "firestore" && process.env["PAYLLAR_TESTNET_" + kind];
   if (local) return Keypair.fromSecret(local);
-  const existing = keys.get(kind);
+  const existing = keys.get(slot);
   if (existing) return existing;
   const task = (async () => {
     const kp = Keypair.random();
     await activateTestWallet(kp.publicKey());
     return kp;
   })().catch((e) => {
-    keys.delete(kind);
+    keys.delete(slot);
     throw e;
   });
-  keys.set(kind, task);
+  if (keys.size >= 128) keys.delete(keys.keys().next().value!);
+  keys.set(slot, task);
   return task;
 }
 export async function activateTestWallet(address: string) {
@@ -129,7 +135,7 @@ export async function activateTestWallet(address: string) {
   throw new InputError("The new Testnet account isn’t available yet. Try again in a moment.");
 }
 
-// Only wrap transactions prepared by Pay4All. The SDK adds the Soroban
+// Only wrap transactions prepared by Payllar. The SDK adds the Soroban
 // resource fee to the inclusion fee for the inner and outer operations.
 export async function sponsorTransaction(signed: Transaction) {
   const sponsor = await relay("SPONSOR");
@@ -171,8 +177,13 @@ export async function broadcast(tx: Transaction | FeeBumpTransaction) {
         return { hash, result: got.returnValue ? scValToNative(got.returnValue) : null };
       if (got.status === "FAILED") throw new InputError("Stellar rejected the transaction.");
       const r = await node.sendTransaction(tx);
-      if (r.status === "ERROR")
+      if (r.status === "ERROR") {
+        const code = r.errorResult?.result.type;
+        console.warn("Stellar submission rejected", code);
+        if (code === "txBadSeq")
+          throw new InputError("Another transaction went through first. Refresh your balance and try again.");
         throw new InputError("Stellar rejected the transaction. Check the account and retry.");
+      }
       sent = r.status === "PENDING" || r.status === "DUPLICATE";
     }
     await new Promise((r) => setTimeout(r, 1000));
@@ -190,8 +201,10 @@ export async function execute(op: xdr.Operation, signer?: Keypair) {
   return broadcast(signer ? await sponsorTransaction(tx) : tx);
 }
 export async function deploy(key: Buffer, origin: string, wasmHash: string, salt = randomBytes(32)) {
-  const sponsor = await relay("SPONSOR");
-  const tx = await execute(
+  const channel = salt.toString("hex");
+  const sponsor = await relay("SPONSOR", channel);
+  const creation = await build(
+    sponsor.publicKey(),
     Operation.createCustomContract({
       address: new Address(sponsor.publicKey()),
       wasmHash: Buffer.from(wasmHash, "hex"),
@@ -204,7 +217,11 @@ export async function deploy(key: Buffer, origin: string, wasmHash: string, salt
       ],
     }),
   );
+  creation.sign(sponsor);
+  const tx = await broadcast(creation);
   if (!StrKey.isValidContract(tx.result)) throw Error("Invalid contract address");
+  keys.delete("SPONSOR:" + channel);
+  keys.set("SPONSOR:" + tx.result, Promise.resolve(sponsor));
   return { contract: String(tx.result), hash: tx.hash };
 }
 export async function read(contract: string, method: string, ...args: V[]) {
@@ -218,8 +235,14 @@ export async function read(contract: string, method: string, ...args: V[]) {
   return scValToNative(r.result.retval);
 }
 export async function balances(contract: string) {
-  const [business, reserve, nonce, frozen, limit] = await read(contract, "balances");
+  const [business, reserve, nonce, frozen, limit, entries] = await read(contract, "balances");
   return {
+    funds: Object.fromEntries(
+      entries.map(([id, value, stopped]: [bigint, bigint, boolean]) => [
+        String(id),
+        { balance: String(value), stopped },
+      ]),
+    ) as Record<string, { balance: string; stopped: boolean }>,
     business: String(business),
     reserve: String(reserve),
     nonce: String(nonce),
@@ -227,10 +250,29 @@ export async function balances(contract: string) {
     limit: String(limit),
   };
 }
-export type Rule = { label: string; recipient: string; bps: number; save: boolean };
+export type Reserve = {
+  id: string;
+  name: string;
+  target: string;
+  date: string;
+  mode: "continue" | "stop" | "refill";
+};
+export const goalsXdr = (reserves: Reserve[]) =>
+  vector(
+    ...reserves.map((r) =>
+      record({
+        id: scU64(r.id),
+        target: scI128(r.target),
+        mode: scU32(["continue", "stop", "refill"].indexOf(r.mode)),
+      }),
+    ),
+  );
+export type Rule = { reserveId?: string; label: string; recipient: string; bps: number; save: boolean };
 export const rulesXdr = (rules: Rule[]) =>
   vector(
-    ...rules.map((r) => record({ dest: scAddress(r.recipient), share: scU32(r.bps), save: scBool(r.save) })),
+    ...rules.map((r) =>
+      record({ dest: scAddress(r.recipient), share: scU32(r.bps), fund: scU64(r.reserveId ?? "0") }),
+    ),
   );
 export function issue(
   id: string,

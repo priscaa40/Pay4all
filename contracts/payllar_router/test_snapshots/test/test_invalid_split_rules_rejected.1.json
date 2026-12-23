@@ -73,32 +73,6 @@
         }
       ]
     ],
-    [
-      [
-        "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-        {
-          "function": {
-            "contract_fn": {
-              "contract_address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYRE5",
-              "function_name": "create_invoice",
-              "args": [
-                {
-                  "string": "Muxed Validation"
-                },
-                {
-                  "i128": "1000000000"
-                },
-                {
-                  "string": "Must carry muxed invoice id"
-                }
-              ]
-            }
-          },
-          "sub_invocations": []
-        }
-      ]
-    ],
-    [],
     []
   ],
   "ledger": {
@@ -142,26 +116,6 @@
               "key": {
                 "ledger_key_nonce": {
                   "nonce": "801925984706572462"
-                }
-              },
-              "durability": "temporary",
-              "val": "void"
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 6311999
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
-              "key": {
-                "ledger_key_nonce": {
-                  "nonce": "4837995959683129791"
                 }
               },
               "durability": "temporary",
@@ -486,104 +440,6 @@
             "contract_data": {
               "ext": "v0",
               "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYRE5",
-              "key": {
-                "vec": [
-                  {
-                    "symbol": "Invoice"
-                  },
-                  {
-                    "u64": "1001"
-                  }
-                ]
-              },
-              "durability": "persistent",
-              "val": {
-                "map": [
-                  {
-                    "key": {
-                      "symbol": "amount"
-                    },
-                    "val": {
-                      "i128": "1000000000"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "created_at"
-                    },
-                    "val": {
-                      "u64": "1766000000"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "customer"
-                    },
-                    "val": {
-                      "string": "Muxed Validation"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "id"
-                    },
-                    "val": {
-                      "u64": "1001"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "memo_note"
-                    },
-                    "val": {
-                      "string": "Must carry muxed invoice id"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "paid"
-                    },
-                    "val": {
-                      "bool": false
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "paid_at"
-                    },
-                    "val": {
-                      "u64": "0"
-                    }
-                  },
-                  {
-                    "key": {
-                      "symbol": "payer"
-                    },
-                    "val": "void"
-                  },
-                  {
-                    "key": {
-                      "symbol": "settled_median_price"
-                    },
-                    "val": {
-                      "i128": "0"
-                    }
-                  }
-                ]
-              }
-            }
-          },
-          "ext": "v0"
-        },
-        "live_until": 4095
-      },
-      {
-        "entry": {
-          "last_modified_ledger_seq": 0,
-          "data": {
-            "contract_data": {
-              "ext": "v0",
-              "contract": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYRE5",
               "key": "ledger_key_contract_instance",
               "durability": "persistent",
               "val": {
@@ -649,7 +505,7 @@
                         ]
                       },
                       "val": {
-                        "u64": "1002"
+                        "u64": "1001"
                       }
                     },
                     {
@@ -732,7 +588,7 @@
                         ]
                       },
                       "val": {
-                        "bytes": "62a0e47b7b4fe9960211be07cfc0033b8ea0e0430e076f2e1ad8e599f4943e362bc3de8a01497e0a700e5d9979837ee4257cb26083d0ee20487a27bfa83d48e84be9d9f962fa4db8f9b2d807ca3f158b37168eafccc59599dc12addcf18d97a48450c29ad9f1f4934fc5f54dc83132d91fa3d1eaf04e40efb204cc1cd8c70a7b0258cabd98452a4d722298d1de91cf25886800e8ce792b86001595f58a2a803c3bbe8515f0eac5ab3dbaebade5bb5a6439cb7f7b5161e7381a2cd8876e941af2fa0fbd0b25ae32260c6a7aa2ad7075aba4ca6dc62b9487504e40e9a9dcd3cb52316cefb7f828d2a3a8868d33da91df23f3208eaa652b62b2a7ab555ed22068e173170d012d985f0a00847fb13a601b8e7714148c4d6e34b81319bf8d7675e949e6303d9cf904daed38aa139c67dcfc6016b19e31a3b8177fc3fadf26222a9522eb0f9db5ff793763d20c39ebd5fd7e810c0252c753dc37dacd46fab06be96dd2ff2b91c17db96001e339e445faf9efb63ce7aafade52577e990249ef923bf63e2b20c0b3ad4a4ace5371c12a5305a56a87a4cd643e1ceec24cd081c75651b714016fd72a5a30e9ef33b26f3e6aa65bfd4d7cb3aac159ccbc237fe01aa6d75f8eb379c54a09b4dad13aa15f4c4624e89dbe9870d85f7231242ede68654f28f1e13d7744e8f250c7ad5f3019394fe8c38a2a66c707fe5253e0747041071e43abd40c1bcf8064e2ee690451bf0fdfc3e8b3262020ae7386a17bbb39331a25831ad26fbea4ac03acb6600ac69b82251bb3911fda70fd70addf21e6464c97e5cbded9d8074dc978e1f62d0e97530f297dfdaa60b51b74f8e6bf6096014f8df8983ef908c33534b9dee40f89c63bf4955ae238336e92ad98c9d1e40de816770c80419014bb7d956fbce2c46c4a54e619abb48185cc6d7f667b8d210d849441408bd2d779ff50799f491f4f5799873d31d03fa4fedd23ea021d892c54ac71aabaa10a4e9d109d966af957c30c41639326bea388afbc5aa005959dbf3d76e49fa2e7debe5304d762105d4c158a2a62aaff3c062006d3008fe82b9c184a102f17b6d2e5237020fac7dddd5cbadf8a3c0c9ccef6a2691ea2721a260dde991159131a45e72d12404a556ae4e424ffe496c02c1f88fa27ddb27355efa5e2c4a08ef2f5ac610847a5ba7b270f624b4ac276b3a193ce3b957394da10ae28bb830647492257b06c75ea081d2c80e546ae472105a4685715422bacc3ea5a407aacabaac8e3b96bc823d14c795245e72ef19d75df679e655d5cb1a042910a3363e2dce669fbb7d7771bff51d92a5bae9d700a52305d53cdf57b59594f9614a4dde55134758763c69f217fb45a5d3ee9aa5fbb174997f4a16407fc820b069b44847a906c44f1fb933cd88326cebe190e28e4534f2a8210b1a4f0bb3792634ff9e5c29735be9cbd2b1dda6d5802fd7eb505a40ce2a0bf8f01bb41f305a5fa528616021f5855870dc55796feaa46100e05f2f4b0623eb586a0cb36c950651ab856bbee9e09646869f2cca5b261e8eae05c1c97d822cd6c1e8ab50f379868525839247e289186592fc3aaf090c3ab0eb412943abeb5c16c35d6ec8e7f48d796661c954182d13b93c6c25a188d2679946fb14fb3ca486240d66cd52ee53a053a1d134fd2b0aa24959bea7c4bcd552ce41a5abd0ea7c8f03a3630e0db3142abfa469231a491247e6270dc36f5bda174913f5ac25d7af19a0429d71c04f8290373823978f9a34936576469f334913e44a15ad3572674907e932cebc41f9b0126a762b5af4ee9f8f8635dff7bec898a56b237e605e50bc529b1b9ca7e32032aca66599b8eadce9ce38701506d"
+                        "bytes": "2aad95f7318eebde54aadbc9624e7a70ea3a891bde4479ff1cad62038e48aba5ba2c7b3f601d9fd2c67f714a39dc715c64c2aceef5d806a563d9d8d51c29c72d6132e520a0b3552faab31214fa83639d15dc85cc18a133f69a042a7f908ea0bae9121c945b0da6e30d366d87aa244992544adc572d0f4b00a60a03ac274ce33e17fe51521df8b65ef0a6228ac4a4a5323bb589981e1a902381dc19848611d209ac22a4274c03f2aee1d637eb9e91785aa49ff0f4df70076386b720fdad794cff0b5f33841af3870afc443f898d99eeefda88946478fd1a6df01ada5b0d55f7898802a47716746d87fbcbd51551552edad9bb48fb21374c9a2cb51401d9c937c73d61e312198b60780c1ba67609a05cb53a0d07ad8a99326677d071fb5d28a6a2c8248c0e85e7d4ae519fc22849bc03d322938962a9ae4a830794530a7bb749e76e63c57368ea037924a30822cebbe51f01a83677badcc91aedd5ede0af872a49e13e2482ed7ec46121a5202a626ade7f40686bb92cd238d817419d44428b310593bd3e09a14325889b25939a9b691727351023b25d7d37f87aff5e818690443ba7a125d76de9bb7abf4a2388533c81f5c37be04c121e7046875082fe245e8a2d79206fb4cf469b02170e233c414c309249e994728f41257eb833962e277f93bd43e9123f299816ba9710332f44aea891c8e4f630abc0a97544b86c985e7e31acd2f9d14a80d2f59852121c25f5168d6797e78f044505bd22ee837e163f7a65c20ad1f6715f7e6f33ce9546159683b43bbbeadd04ff324a2bab788b258d4487ac90a40099701a7bd6b18d47140af9e426990441424bac3e3c73cf532b5b6d3588b60c7cd16831e01975be6753fcdd7fd7bacf09362548273351f713dc3e6d2dbb5685e57966b26f94a97cd14b6eb884b376c3b29554e5199f88b1612cda6a77442c9fbcf1031e1d7e3f0e9ad79d0180dadb7764bab92c0e626418ef59f962cfb3cf777812d132740b8806d7c1a273d007093df409fbd5e5f3c3aa4202694bd291a08cdbbd57a693c6a098c52910d73064d3ea0eb2607f335ab8f16932c4147758b0ae31c09e0f5a6ab4cf72ff9ca27484f7011c6ee68171d036f0ce1e4cab01ae0a44456f2b4957ed17919decafd0f5ce687ac7424ba8f837ee90378c10557655175180e1f637285037ead66c9bdfcd7574d455685f472fe80c22e4adfbbedfa8cf7f77e7a4ac9dd0becb7c54df306b00a402d33b598b090011e6f6f33da8e792f8e666a2cf4a61f21c409d5e4f1f058c4de79e05270d54dd0dfaf834b0572ec8133473e1faffebd1e0e4ad6fe929d176ac319206b4a0c4236c90570cfe5fde1e3a7cb13a37dbbe1384a3f4dc70349fae35f65431e0212ea2f312eae6de1fdc870bd27f494c0c7a716393601e61a884cb7d46b00dad658d09ff06b8cea46cf2b7b1bc3783a3fad7b4e14adc4612739bfbafffc5e0c56eb0f16f1b11a26b37e7367f181eb2fe6135b3a96ca779072f7410491431e4e683de99831b207b35cec39e4859a5db68230b33c587852f3d8e1c7df32bcf852d4c5ec0b4d0b93b466aa4d0ac02e48cf6d28f8a5b562f780d8cce56f8d75bfd4bd8cca619595c11d74630ea965fbfee8db986886fb83dad1df675906baaec72d3a87e048e38e288b48cfaabd7cabdc6e2e72728dfdff6870018640f5fccaf2c960192792c1bbd422ae9a2bccd4617d8a739bf9cea449fa2f68f872a5bd5db2a8946454f2efb28576fd06f6a7a20f8adb2bcc3ed16ed3a9272c2746a8fa50475e4d3c611f9eac2144c521b93f35bb9f96b0919b96086ef5ca879712b6ad2e53d467f3319904ef2f9d9bf935e"
                       }
                     },
                     {

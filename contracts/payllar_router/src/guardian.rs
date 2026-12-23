@@ -1,6 +1,6 @@
 use soroban_sdk::{Address, Bytes, BytesN, Env, Symbol};
 
-use crate::types::{DataKey, Pay4AllError, PQ_CONTEXT};
+use crate::types::{DataKey, PayllarError, PQ_CONTEXT};
 
 /// Build canonical replay-protected message for Protocol 30 ML-DSA-44 Emergency Freeze:
 /// b"FREEZE:" || contract_id_strkey || ":" || nonce_be_bytes (8 bytes)
@@ -32,21 +32,21 @@ pub fn verify_pq_guardian(
     nonce: u64,
     message: &Bytes,
     signature: &BytesN<2420>,
-) -> Result<(), Pay4AllError> {
+) -> Result<(), PayllarError> {
     let expected_nonce: u64 = env
         .storage()
         .instance()
         .get(&DataKey::PqNonce)
         .unwrap_or(0);
     if nonce != expected_nonce {
-        return Err(Pay4AllError::InvalidNonce);
+        return Err(PayllarError::InvalidNonce);
     }
 
     let pq_pubkey: BytesN<1312> = env
         .storage()
         .instance()
         .get(&DataKey::PqGuardianPubKey)
-        .ok_or(Pay4AllError::NotInitialized)?;
+        .ok_or(PayllarError::NotInitialized)?;
 
     let context = Bytes::from_slice(env, PQ_CONTEXT);
 

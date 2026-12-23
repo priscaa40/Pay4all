@@ -1,3 +1,4 @@
+import { nextDue, workspaceCollection } from "./scheduler.js";
 import { createHash } from "node:crypto";
 import { FieldValue, Firestore, type DocumentSnapshot } from "@google-cloud/firestore";
 import type { Request, RequestHandler } from "express";
@@ -23,10 +24,10 @@ function browserData(state: State, key: string): Browser {
 async function prepare(db: Firestore, cookie: string, path: string, credentialId?: string) {
   const data = newState();
   const token = /^\/api\/checkout\/([a-f\d]{32})(?:\/|$)/i.exec(path)?.[1].toLowerCase();
-  const browsers = db.collection("browserSessions");
-  const workspaces = db.collection("workspaces");
-  const credentials = db.collection("credentials");
-  const checkouts = db.collection("checkoutTokens");
+  const browsers = db.collection("payllar_browserSessions");
+  const workspaces = db.collection(workspaceCollection);
+  const credentials = db.collection("payllar_credentials");
+  const checkouts = db.collection("payllar_checkoutTokens");
   const [browser, checkout, credential] = await Promise.all([
     cookie && !token ? browsers.doc(digest(cookie)).get() : undefined,
     token ? checkouts.doc(token).get() : undefined,
@@ -102,10 +103,14 @@ async function prepare(db: Firestore, cookie: string, path: string, credentialId
             batch.delete(credentials.doc(digest(previous)));
             batch.update(credentials.doc(digest(session.passkey.credentialIdHex)), { workspace: id });
           }
-          batch.update(original.ref, { payload }, { lastUpdateTime: original.updateTime! });
+          batch.update(
+            original.ref,
+            { payload, nextDue: nextDue(session) },
+            { lastUpdateTime: original.updateTime! },
+          );
         } else {
           if (!session.passkey) throw new Error("Missing passkey");
-          batch.create(workspaces.doc(id), { payload });
+          batch.create(workspaces.doc(id), { payload, nextDue: nextDue(session) });
           batch.create(credentials.doc(digest(session.passkey.credentialIdHex)), { workspace: id });
         }
         changed = true;
@@ -121,11 +126,10 @@ async function prepare(db: Firestore, cookie: string, path: string, credentialId
   return { data, commit };
 }
 
-export function firestoreStore(readSession: (req: Request) => string | null): RequestHandler {
-  const db = new Firestore();
+export function firestoreStore(readSession: (req: Request) => string | null, db: Firestore): RequestHandler {
   return async (req, res, next) => {
     const path = req.path.toLowerCase();
-    if (!path.startsWith("/api/") || path === "/api/health") return next();
+    if (!path.startsWith("/api/") || path === "/api/health" || path === "/api/rates") return next();
     res.set("Cache-Control", "private, no-store");
     const send = res.json.bind(res);
     function fail(err: unknown) {

@@ -1,3 +1,4 @@
+import { Equivalent } from "./Currency";
 import { useEffect, useRef, useState } from "react";
 import { api, ApiError } from "./api";
 import { fmt, post, reason, xlmDigits } from "./payments";
@@ -245,7 +246,7 @@ export function Checkout({ token }: { token: string }) {
                 </span>
                 <h1>
                   {settled
-                    ? "Payment received"
+                    ? "Payment sent"
                     : confirming
                       ? "Payment submitted"
                       : open
@@ -258,21 +259,21 @@ export function Checkout({ token }: { token: string }) {
                 </small>
               </div>
               <div className="bill-amount">
+                {data.quote && !view && open && <small>Estimated payment</small>}
                 <strong>
-                  {data.quote
-                    ? Number(data.quote.local).toLocaleString("en", {
-                        style: "currency",
-                        currency: data.quote.currency,
-                        currencyDisplay: "narrowSymbol",
-                      })
-                    : xlmDigits(BigInt(amount!))}{" "}
-                  <em>{data.quote?.currency || "XLM"}</em>
+                  {xlmDigits(BigInt(amount!))} <em>XLM</em>
                 </strong>
-                {data.quote && (
+                {data.quote ? (
                   <span>
-                    {!view && open ? "Estimated " : ""}
-                    {fmt(amount)}
+                    {Number(data.quote.local).toLocaleString("en", {
+                      style: "currency",
+                      currency: data.quote.currency,
+                      currencyDisplay: "narrowSymbol",
+                    })}{" "}
+                    {data.quote.currency}
                   </span>
+                ) : (
+                  open && amount && <Equivalent amount={amount} />
                 )}
               </div>
               {data.note && <p>{data.note}</p>}
@@ -333,7 +334,7 @@ export function Checkout({ token }: { token: string }) {
                     </>
                   ) : (
                     <>
-                      <div className="bill-fee">✓ Pay4All covers the network fee</div>
+                      <div className="bill-fee">✓ Payllar covers the network fee</div>
                       <button className="btn primary" onClick={pay}>
                         Pay {fmt(view.amount)} <span aria-hidden="true">→</span>
                       </button>
@@ -345,14 +346,14 @@ export function Checkout({ token }: { token: string }) {
                   <button className="choice" onClick={() => prepare("external")}>
                     <span>
                       <b>Pay with my wallet</b>
-                      <small>Connect a Stellar Testnet wallet and sign the payment there.</small>
+                      <small>Connect your Stellar Testnet wallet to pay.</small>
                     </span>
                     →
                   </button>
                   <button className="choice" onClick={() => prepare("test")}>
                     <span>
-                      <b>Use a funded test wallet</b>
-                      <small>Pay with test XLM from a wallet created for this checkout.</small>
+                      <b>Pay with a test wallet</b>
+                      <small>We’ll provide a wallet with test XLM.</small>
                     </span>
                     →
                   </button>

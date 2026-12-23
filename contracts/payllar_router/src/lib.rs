@@ -10,17 +10,17 @@ use soroban_sdk::{
 };
 
 pub use crate::types::{
-    DataKey, FeedReading, Invoice, OracleConfig, OracleHealth, PasskeyRecord, Pay4AllError,
+    DataKey, FeedReading, Invoice, OracleConfig, OracleHealth, PasskeyRecord, PayllarError,
     RecurringPayout, RouterStatus, SettlementOutcome, SplitAllocation, SplitRule, BPS_DENOMINATOR,
     MAX_SPLIT_RULES, PQ_CONTEXT,
 };
 
 #[contract]
-pub struct Pay4AllRouter;
+pub struct PayllarRouter;
 
 #[contractimpl]
-impl Pay4AllRouter {
-    /// Initialize Pay4AllRouter with owner, settlement token (e.g. XLM/USDC SAC),
+impl PayllarRouter {
+    /// Initialize PayllarRouter with owner, settlement token (e.g. XLM/USDC SAC),
     /// initial atomic split rules, 3-feed oracle config, and FIPS 204 ML-DSA-44 post-quantum guardian key.
     pub fn __constructor(
         env: Env,
@@ -31,10 +31,10 @@ impl Pay4AllRouter {
         max_deviation_bps: u32,
         max_age_secs: u64,
         pq_guardian_pubkey: BytesN<1312>,
-    ) -> Result<(), Pay4AllError> {
+    ) -> Result<(), PayllarError> {
         validate_split_rules(&split_rules)?;
         if oracle_feeds.len() != 3 || max_deviation_bps == 0 || max_age_secs == 0 {
-            return Err(Pay4AllError::InvalidOracleConfig);
+            return Err(PayllarError::InvalidOracleConfig);
         }
 
         let oracle_cfg = OracleConfig {
@@ -66,7 +66,7 @@ impl Pay4AllRouter {
     // -------------------------------------------------------------------------
 
     /// Update atomic split rules (must total exactly 10,000 bps = 100%).
-    pub fn set_split_rules(env: Env, rules: Vec<SplitRule>) -> Result<(), Pay4AllError> {
+    pub fn set_split_rules(env: Env, rules: Vec<SplitRule>) -> Result<(), PayllarError> {
         require_owner(&env)?;
         validate_split_rules(&rules)?;
         env.storage().instance().set(&DataKey::SplitRules, &rules);
@@ -78,11 +78,11 @@ impl Pay4AllRouter {
         Ok(())
     }
 
-    pub fn get_split_rules(env: Env) -> Result<Vec<SplitRule>, Pay4AllError> {
+    pub fn get_split_rules(env: Env) -> Result<Vec<SplitRule>, PayllarError> {
         env.storage()
             .instance()
             .get(&DataKey::SplitRules)
-            .ok_or(Pay4AllError::NotInitialized)
+            .ok_or(PayllarError::NotInitialized)
     }
 
     // -------------------------------------------------------------------------
@@ -97,10 +97,10 @@ impl Pay4AllRouter {
         customer: String,
         amount: i128,
         memo_note: String,
-    ) -> Result<Invoice, Pay4AllError> {
+    ) -> Result<Invoice, PayllarError> {
         require_owner(&env)?;
         if amount <= 0 {
-            return Err(Pay4AllError::InvalidAmount);
+            return Err(PayllarError::InvalidAmount);
         }
 
         let id: u64 = env
@@ -147,29 +147,29 @@ impl Pay4AllRouter {
         env: Env,
         payer: Address,
         destination: MuxedAddress,
-    ) -> Result<SettlementOutcome, Pay4AllError> {
+    ) -> Result<SettlementOutcome, PayllarError> {
         payer.require_auth();
 
         if is_frozen(&env) {
-            return Err(Pay4AllError::ContractFrozen);
+            return Err(PayllarError::ContractFrozen);
         }
 
         if destination.address() != env.current_contract_address() {
-            return Err(Pay4AllError::WrongDestinationContract);
+            return Err(PayllarError::WrongDestinationContract);
         }
 
         let invoice_id = destination
             .id()
-            .ok_or(Pay4AllError::MissingMuxedInvoiceId)?;
+            .ok_or(PayllarError::MissingMuxedInvoiceId)?;
 
         let mut invoice: Invoice = env
             .storage()
             .persistent()
             .get(&DataKey::Invoice(invoice_id))
-            .ok_or(Pay4AllError::InvoiceNotFound)?;
+            .ok_or(PayllarError::InvoiceNotFound)?;
 
         if invoice.paid {
-            return Err(Pay4AllError::InvoiceAlreadyPaid);
+            return Err(PayllarError::InvoiceAlreadyPaid);
         }
 
         // Check existing circuit breaker or evaluate live 3-feed multi-oracle price guard.
@@ -214,12 +214,12 @@ impl Pay4AllRouter {
             .storage()
             .instance()
             .get(&DataKey::Token)
-            .ok_or(Pay4AllError::NotInitialized)?;
+            .ok_or(PayllarError::NotInitialized)?;
         let rules: Vec<SplitRule> = env
             .storage()
             .instance()
             .get(&DataKey::SplitRules)
-            .ok_or(Pay4AllError::NotInitialized)?;
+            .ok_or(PayllarError::NotInitialized)?;
 
         let token_client = token::Client::new(&env, &token_addr);
         let mut allocations: Vec<SplitAllocation> = Vec::new(&env);
@@ -292,11 +292,11 @@ impl Pay4AllRouter {
         })
     }
 
-    pub fn get_invoice(env: Env, id: u64) -> Result<Invoice, Pay4AllError> {
+    pub fn get_invoice(env: Env, id: u64) -> Result<Invoice, PayllarError> {
         env.storage()
             .persistent()
             .get(&DataKey::Invoice(id))
-            .ok_or(Pay4AllError::InvoiceNotFound)
+            .ok_or(PayllarError::InvoiceNotFound)
     }
 
     pub fn list_invoices(env: Env) -> Vec<Invoice> {
@@ -327,10 +327,10 @@ impl Pay4AllRouter {
         amount: i128,
         interval_secs: u64,
         start_immediately: bool,
-    ) -> Result<RecurringPayout, Pay4AllError> {
+    ) -> Result<RecurringPayout, PayllarError> {
         require_owner(&env)?;
         if amount <= 0 || interval_secs == 0 {
-            return Err(Pay4AllError::InvalidAmount);
+            return Err(PayllarError::InvalidAmount);
         }
 
         let id: u64 = env
@@ -372,39 +372,39 @@ impl Pay4AllRouter {
 
     /// Execute a due recurring payout from the router's funded payout reserve.
     /// Blocked if Emergency Freeze or Oracle Circuit Breaker is active.
-    pub fn execute_recurring(env: Env, schedule_id: u64) -> Result<RecurringPayout, Pay4AllError> {
+    pub fn execute_recurring(env: Env, schedule_id: u64) -> Result<RecurringPayout, PayllarError> {
         if is_frozen(&env) {
-            return Err(Pay4AllError::ContractFrozen);
+            return Err(PayllarError::ContractFrozen);
         }
         if is_circuit_broken(&env) {
-            return Err(Pay4AllError::CircuitBreakerActive);
+            return Err(PayllarError::CircuitBreakerActive);
         }
 
         let health = oracle::evaluate_and_guard(&env, true)?;
         if !health.healthy {
-            return Err(Pay4AllError::CircuitBreakerActive);
+            return Err(PayllarError::CircuitBreakerActive);
         }
 
         let mut schedule: RecurringPayout = env
             .storage()
             .persistent()
             .get(&DataKey::Recurring(schedule_id))
-            .ok_or(Pay4AllError::RecurringNotFound)?;
+            .ok_or(PayllarError::RecurringNotFound)?;
 
         if !schedule.active {
-            return Err(Pay4AllError::RecurringInactive);
+            return Err(PayllarError::RecurringInactive);
         }
 
         let now = env.ledger().timestamp();
         if now < schedule.next_due_at {
-            return Err(Pay4AllError::RecurringNotDue);
+            return Err(PayllarError::RecurringNotDue);
         }
 
         let token_addr: Address = env
             .storage()
             .instance()
             .get(&DataKey::Token)
-            .ok_or(Pay4AllError::NotInitialized)?;
+            .ok_or(PayllarError::NotInitialized)?;
         let token_client = token::Client::new(&env, &token_addr);
         token_client.transfer(
             &env.current_contract_address(),
@@ -426,13 +426,13 @@ impl Pay4AllRouter {
         Ok(schedule)
     }
 
-    pub fn cancel_recurring(env: Env, schedule_id: u64) -> Result<(), Pay4AllError> {
+    pub fn cancel_recurring(env: Env, schedule_id: u64) -> Result<(), PayllarError> {
         require_owner(&env)?;
         let mut schedule: RecurringPayout = env
             .storage()
             .persistent()
             .get(&DataKey::Recurring(schedule_id))
-            .ok_or(Pay4AllError::RecurringNotFound)?;
+            .ok_or(PayllarError::RecurringNotFound)?;
         schedule.active = false;
         env.storage()
             .persistent()
@@ -460,16 +460,16 @@ impl Pay4AllRouter {
     // -------------------------------------------------------------------------
 
     /// Read-only or state-updating evaluation of all 3 independent price feeds.
-    pub fn evaluate_oracles(env: Env) -> Result<OracleHealth, Pay4AllError> {
+    pub fn evaluate_oracles(env: Env) -> Result<OracleHealth, PayllarError> {
         oracle::evaluate_and_guard(&env, false)
     }
 
     /// Reset the circuit breaker (owner only), requiring all 3 oracle feeds to be healthy again.
-    pub fn reset_circuit_breaker(env: Env) -> Result<OracleHealth, Pay4AllError> {
+    pub fn reset_circuit_breaker(env: Env) -> Result<OracleHealth, PayllarError> {
         require_owner(&env)?;
         let health = oracle::evaluate_and_guard(&env, false)?;
         if !health.healthy {
-            return Err(Pay4AllError::OracleFeedsHealthyRequired);
+            return Err(PayllarError::OracleFeedsHealthyRequired);
         }
         env.storage()
             .instance()
@@ -485,11 +485,11 @@ impl Pay4AllRouter {
         Ok(health)
     }
 
-    pub fn get_oracle_config(env: Env) -> Result<OracleConfig, Pay4AllError> {
+    pub fn get_oracle_config(env: Env) -> Result<OracleConfig, PayllarError> {
         env.storage()
             .instance()
             .get(&DataKey::OracleConfig)
-            .ok_or(Pay4AllError::NotInitialized)
+            .ok_or(PayllarError::NotInitialized)
     }
 
     // -------------------------------------------------------------------------
@@ -503,7 +503,7 @@ impl Pay4AllRouter {
         nonce: u64,
         reason: Symbol,
         signature: BytesN<2420>,
-    ) -> Result<(), Pay4AllError> {
+    ) -> Result<(), PayllarError> {
         let msg = guardian::build_freeze_message(&env, nonce);
         guardian::verify_pq_guardian(&env, nonce, &msg, &signature)?;
 
@@ -526,7 +526,7 @@ impl Pay4AllRouter {
         new_owner: Address,
         nonce: u64,
         signature: BytesN<2420>,
-    ) -> Result<(), Pay4AllError> {
+    ) -> Result<(), PayllarError> {
         let msg = guardian::build_recover_message(&env, nonce, &new_owner);
         guardian::verify_pq_guardian(&env, nonce, &msg, &signature)?;
 
@@ -552,7 +552,7 @@ impl Pay4AllRouter {
         env: Env,
         credential_id: Bytes,
         public_key: BytesN<65>,
-    ) -> Result<PasskeyRecord, Pay4AllError> {
+    ) -> Result<PasskeyRecord, PayllarError> {
         require_owner(&env)?;
         let record = PasskeyRecord {
             credential_id,
@@ -573,12 +573,12 @@ impl Pay4AllRouter {
         env: Env,
         message: Bytes,
         signature: BytesN<64>,
-    ) -> Result<bool, Pay4AllError> {
+    ) -> Result<bool, PayllarError> {
         let record: PasskeyRecord = env
             .storage()
             .instance()
             .get(&DataKey::Passkey)
-            .ok_or(Pay4AllError::PasskeyNotRegistered)?;
+            .ok_or(PayllarError::PasskeyNotRegistered)?;
         guardian::verify_passkey(&env, &record.public_key, &message, &signature);
         Ok(true)
     }
@@ -591,14 +591,14 @@ impl Pay4AllRouter {
     // Status Getter
     // -------------------------------------------------------------------------
 
-    pub fn get_status(env: Env) -> Result<RouterStatus, Pay4AllError> {
+    pub fn get_status(env: Env) -> Result<RouterStatus, PayllarError> {
         let store = env.storage().instance();
         let owner: Address = store
             .get(&DataKey::Owner)
-            .ok_or(Pay4AllError::NotInitialized)?;
+            .ok_or(PayllarError::NotInitialized)?;
         let token: Address = store
             .get(&DataKey::Token)
-            .ok_or(Pay4AllError::NotInitialized)?;
+            .ok_or(PayllarError::NotInitialized)?;
         Ok(RouterStatus {
             owner,
             token,
@@ -620,12 +620,12 @@ impl Pay4AllRouter {
     }
 }
 
-fn require_owner(env: &Env) -> Result<Address, Pay4AllError> {
+fn require_owner(env: &Env) -> Result<Address, PayllarError> {
     let owner: Address = env
         .storage()
         .instance()
         .get(&DataKey::Owner)
-        .ok_or(Pay4AllError::NotInitialized)?;
+        .ok_or(PayllarError::NotInitialized)?;
     owner.require_auth();
     Ok(owner)
 }
@@ -644,22 +644,22 @@ fn is_circuit_broken(env: &Env) -> bool {
         .unwrap_or(false)
 }
 
-fn validate_split_rules(rules: &Vec<SplitRule>) -> Result<(), Pay4AllError> {
+fn validate_split_rules(rules: &Vec<SplitRule>) -> Result<(), PayllarError> {
     if rules.is_empty() || rules.len() > MAX_SPLIT_RULES {
-        return Err(Pay4AllError::InvalidSplitRules);
+        return Err(PayllarError::InvalidSplitRules);
     }
     let mut total_bps: u32 = 0;
     for i in 0..rules.len() {
         let r = rules.get(i).unwrap();
         if r.bps == 0 {
-            return Err(Pay4AllError::InvalidSplitRules);
+            return Err(PayllarError::InvalidSplitRules);
         }
         total_bps = total_bps
             .checked_add(r.bps)
-            .ok_or(Pay4AllError::InvalidSplitRules)?;
+            .ok_or(PayllarError::InvalidSplitRules)?;
     }
     if total_bps != BPS_DENOMINATOR {
-        return Err(Pay4AllError::InvalidSplitRules);
+        return Err(PayllarError::InvalidSplitRules);
     }
     Ok(())
 }

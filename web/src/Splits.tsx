@@ -1,7 +1,17 @@
 import { Address, Busy, Steps } from "./Controls";
 import { useState } from "react";
 import { readTestnetWallet } from "./wallet";
-import { type Rule, type State, short, post, reason, fmt } from "./payments";
+import {
+  newReserve,
+  splitValues,
+  type Reserve,
+  type Rule,
+  type State,
+  short,
+  post,
+  reason,
+  fmt,
+} from "./payments";
 import { IconFace, IconWallet } from "./icons";
 export const colors = [
   "#aac1ff",
@@ -17,26 +27,32 @@ export function Distribution({
   rules,
   amount,
   addresses = false,
+  reserves = [],
+  allocations,
 }: {
   rules: Rule[];
   amount?: string;
   addresses?: boolean;
+  reserves?: Reserve[];
+  allocations?: string[];
 }) {
-  const total = BigInt(amount || 0);
-  const shares = rules.map((r) => (total * BigInt(r.bps)) / 10000n);
-  if (shares.length) shares[0] += total - shares.reduce((sum, share) => sum + share, 0n);
+  const shares = allocations ? allocations.map(BigInt) : splitValues(amount || "0", rules, reserves);
+  const actualTotal = shares.reduce((a, b) => a + b, 0n);
+  const percentages = rules.map((r, i) =>
+    allocations && actualTotal > 0n ? Number((shares[i] * 10000n) / actualTotal) / 100 : r.bps / 100,
+  );
   return (
     <div className="distribution">
       <div className="shares">
-        {rules.map((r, i) => (
-          <i key={i} style={{ width: r.bps / 100 + "%", background: colors[i] }} />
+        {rules.map((_, i) => (
+          <i key={i} style={{ width: percentages[i] + "%", background: colors[i] }} />
         ))}
       </div>
       {rules.map((r, i) => (
         <div className="line" key={i}>
           <span>
             <i className="dot" style={{ background: colors[i] }} />
-            {i === 0 ? "Business wallet" : r.label}
+            {i === 0 ? "Receiving address" : r.label}
             {addresses && !r.save && <Address value={r.recipient} />}
           </span>
           <span>
@@ -45,7 +61,7 @@ export function Distribution({
             ) : (
               !addresses && !r.save && <small>{short(r.recipient)}</small>
             )}{" "}
-            <b>{r.bps / 100}%</b>
+            {!allocations && <b>{r.bps / 100}%</b>}
           </span>
         </div>
       ))}
@@ -55,7 +71,7 @@ export function Distribution({
 type Props = {
   recover?: (file: File) => void;
   data: State;
-  save: (rules: Rule[], name: string) => void;
+  save: (rules: Rule[], name: string, reserves: Reserve[]) => void;
   busy: string;
   cancel?: () => void;
 };
@@ -64,10 +80,13 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
   const [own, setOwn] = useState<boolean | null>(
     data.rules?.length ? data.rules[0].recipient !== data.contract : null,
   );
-  const [name, setName] = useState(data.name);
+  const name = data.name;
   const [rows, setRows] = useState<Rule[]>(
-    data.rules?.length ? data.rules : [{ recipient: "", label: "Business wallet", save: false, bps: 10000 }],
+    data.rules?.length
+      ? data.rules
+      : [{ recipient: "", label: "Receiving address", save: false, bps: 10000 }],
   );
+  const saved = data.reserves ?? [];
   const [hiddenRecipients, hideRecipients] = useState<Rule[]>([]);
   const [examples, setExamples] = useState<string[]>(data.examplesInUse || []);
   const [pending, setPending] = useState("");
@@ -98,8 +117,10 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
   async function next() {
     try {
       setError("");
-      if (!main) throw Error("Leave a share for Business. The total cannot exceed 100%.");
+      if (!main) throw Error("Leave a share for your receiving address. The total cannot exceed 100%.");
       if (!name.trim()) throw Error("Enter your business name.");
+      if (new Set(funds.map((f) => f.name.toLowerCase())).size !== funds.length)
+        throw Error("Choose a unique name for each reserve.");
       const addresses = new Set<string>();
       for (const [i, r] of rules.entries()) {
         if (!r.label.trim() || !(r.bps > 0)) throw Error("Add a name and a percentage for each destination.");
@@ -121,13 +142,27 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
       setPending("");
     }
   }
+  const funds = [
+    ...saved,
+    ...rows
+      .filter((r) => r.save && !saved.some((f) => f.id === r.reserveId))
+      .map((r) => ({
+        id: r.reserveId!,
+        name: r.label.trim(),
+        balance: "0",
+        stopped: false,
+        target: "0",
+        date: "",
+        mode: "continue" as const,
+      })),
+  ];
   const hasReserve = rows.some((r) => r.save);
   const hasRecipients = rows.some((r, i) => i > 0 && !r.save);
   async function chooseManaged() {
     setError("");
     try {
       if (!contract) {
-        setPending("Creating your Pay4All wallet…");
+        setPending("Creating your Payllar wallet…");
         setContract((await post("setup")).contract);
       }
       setOwn(false);
@@ -150,9 +185,19 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
     } else add(false);
   }
   function add(save: boolean) {
+    const fund = save
+      ? (saved.find((f) => !rows.some((r) => r.reserveId === f.id)) ??
+        newReserve(saved.length ? "" : "Reserve"))
+      : undefined;
     setRows([
       ...rows,
-      { label: save ? "Reserve" : "", save, recipient: "", bps: Math.min(1000, Math.floor(main / 2)) },
+      {
+        label: fund?.name || "",
+        reserveId: fund?.id,
+        save,
+        recipient: "",
+        bps: Math.min(1000, Math.floor(main / 2)),
+      },
     ]);
   }
   return (
@@ -172,7 +217,7 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
             <button disabled={locked} className="btn ghost" onClick={() => setReview(false)}>
               Edit
             </button>
-            <button disabled={locked} className="btn primary" onClick={() => save(rules, name)}>
+            <button disabled={locked} className="btn primary" onClick={() => save(rules, name, funds)}>
               Authorize with passkey
             </button>
           </div>
@@ -185,7 +230,7 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
               <button className="choice" disabled={locked} onClick={chooseManaged}>
                 <IconFace />
                 <span>
-                  <b>Create a Pay4All wallet</b>
+                  <b>Create a Payllar wallet</b>
                   <small>Use your passkey to approve transfers. No extension needed.</small>
                 </span>
                 →
@@ -229,15 +274,9 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
             </>
           ) : (
             <>
-              {cancel && (
-                <label>
-                  Business name
-                  <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
-                </label>
-              )}
-              <p>Your business wallet receives what’s left after each split.</p>
+              <p>Your share goes to your receiving address.</p>
               <div className="line">
-                <b>Business wallet · {main / 100}%</b>
+                <b>Receiving address · {main / 100}%</b>
                 <button
                   className="plain"
                   disabled={locked}
@@ -254,7 +293,6 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
                   <label>
                     Receiving address
                     <input
-                      placeholder="G…"
                       autoCapitalize="off"
                       value={external}
                       onChange={(e) => setExternal(e.target.value)}
@@ -266,43 +304,105 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
                 </>
               ) : (
                 <div className="line">
-                  <small>Pay4All wallet</small>
+                  <small>Payllar wallet</small>
                   <Address value={contract} />
                 </div>
               )}
               <div className="split-choice">
                 <span>
-                  <b>Set aside money in Reserve</b>
-                  <small>Keep a percentage of each payment for later.</small>
+                  <b>Save a share of each payment</b>
+                  <small>Choose a reserve and the percentage to set aside.</small>
                 </span>
                 <button
                   type="button"
                   role="switch"
-                  aria-label="Set aside money in Reserve"
+                  aria-label="Save a share of each payment"
                   className="switch"
                   aria-checked={hasReserve}
                   disabled={locked || (!hasReserve && rows.length >= 8)}
                   onClick={() => (hasReserve ? setRows(rows.filter((r) => !r.save)) : add(true))}
                 />
               </div>
-              {hasReserve && (
-                <label className="line share-input">
-                  Reserve share (%)
-                  <input
-                    aria-label="Reserve percentage"
-                    type="number"
-                    min="0.01"
-                    max="99.99"
-                    step="0.01"
-                    value={rows.find((r) => r.save)!.bps / 100 || ""}
-                    onChange={(e) =>
-                      patch(
-                        rows.findIndex((r) => r.save),
-                        { bps: Math.round(Number(e.target.value) * 100) },
-                      )
+              {rows.map(
+                (r, i) =>
+                  r.save && (
+                    <div className="line reserve-split" key={r.reserveId}>
+                      {saved.some((f) => f.id === r.reserveId) ? (
+                        <b>{r.label}</b>
+                      ) : (
+                        <label>
+                          Reserve name
+                          <input
+                            value={r.label}
+                            maxLength={32}
+                            onChange={(e) => patch(i, { label: e.target.value })}
+                          />
+                        </label>
+                      )}
+                      <label className="percent">
+                        <input
+                          aria-label={r.label + " percentage"}
+                          type="number"
+                          min="0.01"
+                          max="99.99"
+                          step="0.01"
+                          value={r.bps / 100 || ""}
+                          onChange={(e) => patch(i, { bps: Math.round(Number(e.target.value) * 100) })}
+                        />
+                        %
+                      </label>
+                      <button
+                        className="plain"
+                        aria-label={"Remove " + r.label + " share"}
+                        onClick={() => setRows(rows.filter((_, n) => n !== i))}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ),
+              )}
+              {hasReserve && rows.length < 8 && (
+                <div className="btn-row">
+                  {saved
+                    .filter((f) => !rows.some((r) => r.reserveId === f.id))
+                    .map((f) => (
+                      <button
+                        key={f.id}
+                        className="plain"
+                        onClick={() =>
+                          setRows([
+                            ...rows,
+                            {
+                              save: true,
+                              label: f.name,
+                              reserveId: f.id,
+                              bps: Math.min(1000, Math.floor(main / 2)),
+                              recipient: contract,
+                            },
+                          ])
+                        }
+                      >
+                        + {f.name}
+                      </button>
+                    ))}
+                  <button
+                    className="plain"
+                    onClick={() =>
+                      setRows([
+                        ...rows,
+                        {
+                          save: true,
+                          label: "",
+                          reserveId: newReserve().id,
+                          bps: Math.min(1000, Math.floor(main / 2)),
+                          recipient: contract,
+                        },
+                      ])
                     }
-                  />
-                </label>
+                  >
+                    + New reserve
+                  </button>
+                </div>
               )}
               <div className="split-choice">
                 <span>
@@ -353,7 +453,7 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
                     </div>
                     <input
                       aria-label="Recipient address"
-                      placeholder="Receiving address · G… or C…"
+                      placeholder="Receiving address"
                       value={r.recipient}
                       onChange={(e) => patch(i, { recipient: e.target.value })}
                     />

@@ -8,14 +8,14 @@ type StoreSnapshot = {
   checkoutIndex: Record<string, StoredCheckout>;
 };
 function storePath() {
-  return process.env.PAY4ALL_STORE_PATH || "/tmp/pay4all-workspaces.json";
+  return process.env.PAYLLAR_STORE_PATH || "/tmp/payllar-workspaces.json";
 }
 
 export function loadStore(): StoreSnapshot {
   const path = storePath();
   if (!existsSync(path)) return { sessions: {}, checkoutIndex: {} };
   const snapshot = JSON.parse(readFileSync(path, "utf8"));
-  if (!snapshot.sessions || !snapshot.checkoutIndex) throw Error("Invalid Pay4All workspace store.");
+  if (!snapshot.sessions || !snapshot.checkoutIndex) throw Error("Invalid Payllar workspace store.");
   return snapshot;
 }
 

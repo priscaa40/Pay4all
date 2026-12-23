@@ -83,13 +83,13 @@
               "function_name": "create_recurring",
               "args": [
                 {
-                  "symbol": "SALARY"
+                  "symbol": "PAYROLL"
                 },
                 {
                   "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
                 },
                 {
-                  "i128": "1000000000"
+                  "i128": "2500000000"
                 },
                 {
                   "u64": "60"
@@ -105,12 +105,15 @@
       ]
     ],
     [],
+    [],
+    [],
+    [],
     []
   ],
   "ledger": {
     "protocol_version": 30,
     "sequence_number": 0,
-    "timestamp": 1766000000,
+    "timestamp": 1766000060,
     "network_id": "0000000000000000000000000000000000000000000000000000000000000000",
     "base_reserve": 0,
     "min_persistent_entry_ttl": 4096,
@@ -518,7 +521,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "1000000000"
+                      "i128": "2500000000"
                     }
                   },
                   {
@@ -526,7 +529,7 @@
                       "symbol": "executions"
                     },
                     "val": {
-                      "u32": 0
+                      "u32": 2
                     }
                   },
                   {
@@ -550,7 +553,7 @@
                       "symbol": "label"
                     },
                     "val": {
-                      "symbol": "SALARY"
+                      "symbol": "PAYROLL"
                     }
                   },
                   {
@@ -558,7 +561,7 @@
                       "symbol": "next_due_at"
                     },
                     "val": {
-                      "u64": "1766000000"
+                      "u64": "1766000120"
                     }
                   },
                   {
@@ -625,7 +628,7 @@
                         ]
                       },
                       "val": {
-                        "symbol": "PANIC"
+                        "symbol": "NONE"
                       }
                     },
                     {
@@ -637,7 +640,7 @@
                         ]
                       },
                       "val": {
-                        "bool": true
+                        "bool": false
                       }
                     },
                     {
@@ -732,7 +735,7 @@
                         ]
                       },
                       "val": {
-                        "bytes": "fabf1015bcf8c254c7931376f2e67a2e8ad886f125359384bccc825ca96304ec724c993f9a2dccc7e3c0925e9740379cbcb07d8f734bc0937bc385ed0be6b846b38f9490b366414f38cb10d0c2ae3a99b6a3642c370ae1cf4971c801e5f99417c0bb26465b09985d376572910e23549707117a3dae1caca8d0096c228f5c2469a6566f517599ddb7a86f340a0496aa118a3ad78d9c2222b0f7cdc8c5db3e4c4bbbefad87dbe3ef09dd4a998a6597defc3084c62a0e1a81ea7f12bdcffd3a3e2723d7d1c4d69dc0c325111ce1a49d0ba041414cab09f832dba173f37dada0f6461762d233eb2a482f72d246fb2bb9615459fd4dfb82830699ed07bbea4d7be3dfafef6bdb2c688e044398be4701b4f84f3e54e370f2236ad2d1c888a871df45eafc40ecf73ef5385d6e1cda7ad411f918f0b7d06a3f0dbb3588a957043cc6f51ef822285c1c8b28da2b58097d3637a966033848210801e84409aec788b8253bf4a949dc93f538e6be479aebb702577a93d4e4cbaff157c61b1c8f44792b9ffa05109ff3a035f4d93a56da73eaf65595928ef7eeee295f6e7a6cdf560ef1e00152189f658eee5fc6eadb6d42f0a11fee8da2371755ea247b121627b721d69b4dca413e9b1eacba3d1a62336d861b271ba24bbf949da9ad251b6e6ebcdf8ff5e4901498eefce2661603bb8dd1639c81a62cdda4478b9de57c0f1363faf2bc9c1967c95292c48448ce3dbc17c5b401ad5f10609dda13658f725eb492ad14020ae605643e18025b84123a8f7336352d2b12e52bc12af096fd93b7e5176b953d911d7b977d5f5b26d668fc56cd8673b0d9e0225fd1d80be4e67607de92fb1146622e2c7501159e703e751ac308e8923589e4fb5d513e3f5a345eafaaa246edc3b8f9d44f9cde4e1df6ae342dccb10f429e1789733a28a23b913bfd3eb0d47c117f3d489620d3befdd86e2b01ed458d3491a671b0f7b21aab8238139fea063cbce9736d23b890327ab1719f0c5e7a5822c44fce5bd5da2ece825fe4199b82e7072048fe603b1505ceeb4ed9782c0fa430ddcaf1afd5dac5ed16eb4c18d64504fc59f8ec4f11e8db69c8ee81287c771e3e682d59e767467df4b6e3027fba27ed588750a7b51ef84559944a40bc89115338914a5f8c3d9ccde25567b08144ee6c063477cd2d36e39b9534c3a1f79b721789deb1cd118b8691221d6ff9a07f52baeded603c91e1ad9fe602b6302650d21412464e62ed883691471a1bfd6be7b13971107ed000d3e41002781f25769d7a1a7072e2c8697992a77bcf95996e2f1f8462aec5e023bc087a6861d67194b465319aa845fab59e4d05aa09c9c53a488f7f0fe6c058541e7e8a371c04c53865d126584c9a4e76e73b926bfdead3c11ee4d7f961746639a22b9f6e9d48e2fc5bc176fb96e0a683bea68c646f00c963848162a252f4b8fcb47c6deafac339a18a5c25673f694ac2251b6415c12d0f5524aea6384da9253bd9378298447edb6044a7024eb6031d4abd60e03fee82a76cb6339e23c78469f80007cc4846f1bb317932d208bfda1ce23ad7fc0667b682f83be6d7b8136aba0eb1e7f9c2ab1c7d36ecf2118d86c72ec75153045599ffec6d0cbce35fe6f5fb3182dceaefcaafd9f331e844d39dee4c6a61db2d891bb2521e9df4f1c935297fc66b7b0cb3e32d3b9367423e72e9eef44d066ca34434c9b12d8642832f890c8dcb6b80ea0bcd7a9466cec790e608fb9a1b3c96af891e49e9c9d43b727a79965f97d6b3102533ccb55a4d4a1f1717fae80aeb073f64dea258b7ae882f4422b1bfd9751b13371775d22922c8bfb737d9e4d87aab0034b995a82f4165f5ceeb1a9e"
+                        "bytes": "94d22e3105cd003f8b4295430bdbcd89ccec1c38ad553cc7cda83e101a6d78b234c7c899dd2aecc0b0046621eab1dbcdae25c5bbe1ecb7223e36967a2fa4ba5e345cfbd2e27e330ef435c04ed3a499a5365a61d4f6274fc6da4833e6d5d37940f3fc7971f6b8d8817545598c99a9b14b46ef52fbe643d00ef1bd0bc272000e642c7ce56eb0c17cf09812ef9fa8ef4b1d037922faa82d54c5a371ffb66506fb4fb675aa43dcacb0cf58d478571f0f423ab579208a6f3c94e7ac45452c7c893f7d1159455b76223b34de3661d4877292530f7cf4afb3b9be6e78f2ea97509625132dccad2e8424340c92896eb342e650d134bf2b40d9ec4afbf385e226110183bcf45c3426cdb62bc2092ecde79421ff679fbd98b276d1e1b9848b7dc7280a441efebda6d3aaa2ee4125d01cc2670344db45edd26acb8d09cc71a314cd8f6db2bb9a07218d12feb4e0dce4387b69ddac79ab0a6721436871b00e03983fbe1d4374ee6ed660d4f857cb3fbbdadfa1404370491f9c7002120bb91ac4304f222b7585d6e61d03ed521efff2a1a6c2a1a54acd1905d7623a436cc355526624303dfd8a85196a18ceb5a34f699f92692414a0daacdb4c268fc70593ec496685059b90aff616e08c0afcd78104e7fc1dfe712839e7f5209c30e522dda094ef11230c52ed3268f695baf470c906d3dbb1c7b279dc5da5d9709149ff34169a7d332919b47a9cd37a4e1bf0366c7c856d5ce4c26d5b6fe69731e7d2149211e50f1c8d1d3a5a8d4e0c4a762f86c41aa1aefb3fd9ea413f40a34a3b74f9543210d2fd4fee2051037bb99bc98e250aac38ab622d1f669faf51da487e3873faa9c7d2f063329b5c79ac5840032a3141b468f0d954a864efce991a9a8bf87b2a93ea99a3e6e7bf30e1401640bb576b7054dfd0048b671b059b5fd2483c1d2f124621cb0d9f4da954c128a26cc3cd4d5d28e032ed4eb8a63dc7a6cf112eb2ae7ff5fed0251bc0b8b783d267b4d7cede9566212126bc1f8329cb46f791c00c51444bd4f3f608c36c325395afb6b7414028b25909d253b85f152d382579f6dffa2d412e62e79aa2a26b6bba5df45bc27608a2d087768f463608c40d8de692eca83e5884b836b1040fb07effe6b366b951d892e45cb2943cf3a1d6d5ba764cfb27dd008c5a5aacd2089669cc2c4d0b05c85b2f4cd0e2d5e496eab027be05f56553ee426207cfa1e9de43ad6dd8196c16951c9b67482c655bfa6b909a2c235fe85e326d4780048fd5af6bb40a60e4db45e032a06a65090bf478578a1e7f8e031649732d02207006f3fda3070b5caf51c5758b9674b2a28963b99611214c1018ea887e983bb89d77c589358b3c761cd386b173eb7abfa4848caff702b7ca63584a4e9f0f46823fe104c99cdf426d7908752048eed0d07b27e25449a239660a7ebe4b672ab3c8a03bd51c8fd634de4ea1f662e2948fde086f0945a2bd844e1679355ec580e3db31b0a8a8a007b730e58012179644b30c761642bb2555e87077138bbaf68c2df34206696321d3b8167969c7ea226648800c3d49f1fe4840cf1ee3d4be70d6e0ff6e3edea1a1aa14c0f173803c2d83bd14b9e537e77e36de48af2c35ce1d6ae98337f1fa7520344096061af46be1ecf7843ec000ddd7128048336a049651ddb6526ef18136d53b975f75c695ded5c69a4e500cda624069755b89aa14acd1edbcbb81434cbcc864cf9bcb112a3507fca388b4b2e18fceac37ae6e36cd711bdde4d8a7c9aeaedd47546e3630c480455ba0148aab94c7888451dd3d9fe02c7ec91c2b4cfcba6fa11f5dabb2c1ae35ba1ecc1cef1e412922271647f36a399d06afeec0bf65e45421"
                       }
                     },
                     {
@@ -744,7 +747,7 @@
                         ]
                       },
                       "val": {
-                        "u64": "1"
+                        "u64": "0"
                       }
                     },
                     {
@@ -954,6 +957,58 @@
                     "symbol": "Balance"
                   },
                   {
+                    "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMDR4"
+                  }
+                ]
+              },
+              "durability": "persistent",
+              "val": {
+                "map": [
+                  {
+                    "key": {
+                      "symbol": "amount"
+                    },
+                    "val": {
+                      "i128": "5000000000"
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "authorized"
+                    },
+                    "val": {
+                      "bool": true
+                    }
+                  },
+                  {
+                    "key": {
+                      "symbol": "clawback"
+                    },
+                    "val": {
+                      "bool": false
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "ext": "v0"
+        },
+        "live_until": 518400
+      },
+      {
+        "entry": {
+          "last_modified_ledger_seq": 0,
+          "data": {
+            "contract_data": {
+              "ext": "v0",
+              "contract": "CD3FXVGYSLQFFTW3UH6WFF2OKZH7VERGZJZAMJHTGHBWO4F6URWEJL23",
+              "key": {
+                "vec": [
+                  {
+                    "symbol": "Balance"
+                  },
+                  {
                     "address": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAYRE5"
                   }
                 ]
@@ -966,7 +1021,7 @@
                       "symbol": "amount"
                     },
                     "val": {
-                      "i128": "50000000000"
+                      "i128": "45000000000"
                     }
                   },
                   {

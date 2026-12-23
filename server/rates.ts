@@ -20,7 +20,7 @@ export function median(points: Point[], now: number) {
   return mid;
 }
 async function json(url: string) {
-  const r = await fetch(url, { signal: AbortSignal.timeout(6500), headers: { "user-agent": "Pay4All/1.0" } });
+  const r = await fetch(url, { signal: AbortSignal.timeout(6500), headers: { "user-agent": "Payllar/1.0" } });
   if (!r.ok) throw Error("No quote");
   return r.json() as Promise<any>;
 }
@@ -71,4 +71,10 @@ export async function quote(currency: string, local: string) {
     if (e instanceof InputError) throw e;
     throw new InputError("A fresh rate is unavailable. Try again or choose XLM.");
   }
+}
+
+export async function displayRates() {
+  const { points, fx, at } = await prices();
+  const usd = median(points, Math.floor(Date.now() / 1000));
+  return { at, rates: Object.fromEntries(Object.entries(fx).map(([unit, rate]) => [unit, usd * rate])) };
 }

@@ -8,7 +8,7 @@ const encode = (bytes: Uint8Array) =>
     .replace(/=+$/, "");
 const bytes = (value: string) =>
   Uint8Array.from(atob(value.replaceAll("-", "+").replaceAll("_", "/")), (ch) => ch.charCodeAt(0));
-const context = new TextEncoder().encode("Pay4All recovery v1");
+const context = new TextEncoder().encode("Payllar recovery v1");
 export async function backup(contract: string, phase: (s: string) => void) {
   const { publicKey, secretKey } = ml_dsa44.keygen();
   // Only the public key goes to the API. Save before the signature prompt so
@@ -23,13 +23,13 @@ export async function backup(contract: string, phase: (s: string) => void) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: "application/json" }));
   const a = document.createElement("a");
   a.href = url;
-  a.download = "Pay4All-" + contract.slice(0, 8) + "-recovery.json";
+  a.download = "Payllar-" + contract.slice(0, 8) + "-recovery.json";
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 8000);
   return approve({ kind: "Backup", publicKey: encode(publicKey) }, phase);
 }
 export async function recover(input: File, phase: (s: string) => void) {
-  if (input.size > 12000) throw Error("Choose your Pay4All recovery file.");
+  if (input.size > 12000) throw Error("Choose your Payllar recovery file.");
   const file = JSON.parse(await input.text());
   if (file.version !== 1 || file.origin !== location.origin || !file.secret)
     throw Error("Use the file created on this site.");
