@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@noble/post-quantum": "^0.8.0",
     "@simplewebauthn/browser": "^13.3.0",
     "@stellar/varial-sdk": "^7.0.0",
     "qrcode": "^1.5.4",

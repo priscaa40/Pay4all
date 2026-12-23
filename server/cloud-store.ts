@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { FieldValue, Firestore, type DocumentSnapshot } from "@google-cloud/firestore";
 import type { Request, RequestHandler } from "express";
-import { newState, requestState, type Login, type Ceremony, type Approval } from "./request-state.js";
-import { bigintReplacer, reviveBigints, type SandboxSession } from "./sandbox.js";
+import { newState, requestState, type Login, type Ceremony } from "./request-state.js";
+
 import type { StoredCheckout } from "./store.js";
 
-type Browser = { login?: Login; pending?: Ceremony; approval?: Approval };
+type Browser = { login?: Login; pending?: Ceremony };
 type State = ReturnType<typeof newState>;
 
 function digest(value: string) {
@@ -15,8 +15,7 @@ function digest(value: string) {
 function browserData(state: State, key: string): Browser {
   const login = state.logins.get(key);
   const pending = state.pending.get(key);
-  const approval = state.approvals.get(key);
-  return { ...(login && { login }), ...(pending && { pending }), ...(approval && { approval }) };
+  return { ...(login && { login }), ...(pending && { pending }) };
 }
 
 // Each API request reads only the browser, credential/checkout index and
@@ -37,7 +36,6 @@ async function prepare(db: Firestore, cookie: string, path: string, credentialId
   const now = Date.now();
   if (saved?.login && saved.login.expires > now) data.logins.set(cookie, saved.login);
   if (saved?.pending && saved.pending.expires > now) data.pending.set(cookie, saved.pending);
-  if (saved?.approval && saved.approval.expires > now) data.approvals.set(cookie, saved.approval);
   const before = JSON.stringify(browserData(data, cookie));
   const hit = checkout?.data() as StoredCheckout | undefined;
   if (token && hit) data.checkoutIndex.set(token, hit);
@@ -49,11 +47,11 @@ async function prepare(db: Firestore, cookie: string, path: string, credentialId
   if (credential?.exists) ids.add(credential.get("workspace"));
   const originals = new Map<string, DocumentSnapshot>();
   if (ids.size) {
-    const snapshots = await db.getAll(...[...ids].map(id => workspaces.doc(id)));
+    const snapshots = await db.getAll(...[...ids].map((id) => workspaces.doc(id)));
     for (const doc of snapshots) {
       if (!doc.exists) throw new Error("Missing workspace");
       originals.set(doc.id, doc);
-      data.sessions.set(doc.id, reviveBigints(JSON.parse(doc.get("payload"))) as SandboxSession);
+      data.sessions.set(doc.id, JSON.parse(doc.get("payload")));
     }
   }
 
@@ -62,7 +60,7 @@ async function prepare(db: Firestore, cookie: string, path: string, credentialId
   async function commit(success: boolean) {
     const batch = db.batch();
     let changed = false;
-    const keys = new Set([cookie, ...data.logins.keys(), ...data.pending.keys(), ...data.approvals.keys()]);
+    const keys = new Set([cookie, ...data.logins.keys(), ...data.pending.keys()]);
     for (const key of keys) {
       if (!key) continue;
       const next = browserData(data, key);
@@ -73,17 +71,21 @@ async function prepare(db: Firestore, cookie: string, path: string, credentialId
         }
         continue;
       }
-      const expires = Math.max(next.login?.expires ?? 0, next.pending?.expires ?? 0, next.approval?.expires ?? 0);
+      const expires = Math.max(next.login?.expires ?? 0, next.pending?.expires ?? 0);
       const ref = browsers.doc(digest(key));
       if (key === cookie && browser?.exists) {
         const version = { lastUpdateTime: browser.updateTime! };
         if (!expires) batch.delete(ref, version);
-        else batch.update(ref, {
-          login: next.login ?? FieldValue.delete(),
-          pending: next.pending ?? FieldValue.delete(),
-          approval: next.approval ?? FieldValue.delete(),
-          expiresAt: new Date(expires),
-        }, version);
+        else
+          batch.update(
+            ref,
+            {
+              login: next.login ?? FieldValue.delete(),
+              pending: next.pending ?? FieldValue.delete(),
+              expiresAt: new Date(expires),
+            },
+            version,
+          );
       } else if (expires) {
         batch.create(ref, { ...next, expiresAt: new Date(expires) });
       }
@@ -91,10 +93,15 @@ async function prepare(db: Firestore, cookie: string, path: string, credentialId
     }
     if (success && data.dirty) {
       for (const [id, session] of data.sessions) {
-        const payload = JSON.stringify(session, bigintReplacer);
+        const payload = JSON.stringify(session);
         const original = originals.get(id);
         if (original) {
           if (original.get("payload") === payload) continue;
+          const previous = JSON.parse(original.get("payload")).passkey?.credentialIdHex;
+          if (previous && session.passkey && previous !== session.passkey.credentialIdHex) {
+            batch.delete(credentials.doc(digest(previous)));
+            batch.update(credentials.doc(digest(session.passkey.credentialIdHex)), { workspace: id });
+          }
           batch.update(original.ref, { payload }, { lastUpdateTime: original.updateTime! });
         } else {
           if (!session.passkey) throw new Error("Missing passkey");
@@ -136,7 +143,12 @@ export function firestoreStore(readSession: (req: Request) => string | null): Re
     try {
       const cookie = readSession(req) || "";
       const id = path === "/api/passkey/finish" && req.body?.response?.id;
-      const credential = typeof id === "string" ? Buffer.from(id, "base64url").toString("hex") : undefined;
+      const credential =
+        path.startsWith("/api/recovery/") && typeof req.body?.credential === "string"
+          ? req.body.credential
+          : typeof id === "string"
+            ? Buffer.from(id, "base64url").toString("hex")
+            : undefined;
       const { data, commit } = await prepare(db, cookie, path, credential);
       if (req.method === "POST") {
         res.json = (body: unknown) => {

@@ -1,25 +1,22 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { SandboxSession } from "./sandbox.js";
+import type { Workspace } from "./workspaces.js";
 import type { StoredCheckout } from "./store.js";
 
-export type Login = { workspace: string; expires: number };
+export type Login = { credential: string; workspace: string; expires: number };
 export type Ceremony = {
-  action: "register" | "signin" | "freeze" | "payout";
+  action: "register" | "signin";
   challenge: string;
   origin: string;
   name: string;
-  target: string;
   expires: number;
 };
-export type Approval = { target: string; expires: number };
 
 export function newState() {
   return {
-    sessions: new Map<string, SandboxSession>(),
+    sessions: new Map<string, Workspace>(),
     checkoutIndex: new Map<string, StoredCheckout>(),
     logins: new Map<string, Login>(),
     pending: new Map<string, Ceremony>(),
-    approvals: new Map<string, Approval>(),
     dirty: false,
   };
 }
