@@ -5,60 +5,113 @@ import type { WorkspaceSession } from "./types";
 import "./welcome.css";
 
 export function Wordmark() {
-  return <span className="pay-logo">
-    <svg width="31" height="31" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
-      <path d="M3 29V11A9 9 0 0 1 12 2h8a10 10 0 0 1 9.6 7.2H13a3 3 0 0 0-3 3V22a7 7 0 0 1-7 7ZM12.6 17v-3A2.6 2.6 0 0 1 15 11.5h15a10.2 10.2 0 0 1-10.1 10.3h-7.3V17ZM12.6 24.2h7.8l-7.8 6.1z"/>
-    </svg>Pay4All
-  </span>;
+  return (
+    <span className="pay-logo">
+      <svg width="31" height="31" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+        <path d="M3 29V11A9 9 0 0 1 12 2h8a10 10 0 0 1 9.6 7.2H13a3 3 0 0 0-3 3V22a7 7 0 0 1-7 7ZM12.6 17v-3A2.6 2.6 0 0 1 15 11.5h15a10.2 10.2 0 0 1-10.1 10.3h-7.3V17ZM12.6 24.2h7.8l-7.8 6.1z" />
+      </svg>
+      Pay4All
+    </span>
+  );
 }
 
 function Planner() {
-  const [payouts, setPayouts] = useState(false);
-  const [amount, setAmount] = useState("1000");
-  const total = Math.max(0, Math.min(Number(amount) || 0, 1000000));
-  return <div className="pay-planner glass">
-    <div className="pay-tabs">
-      <button aria-pressed={!payouts} onClick={() => setPayouts(false)}>Automatic split</button>
-      <button aria-pressed={payouts} onClick={() => setPayouts(true)}>Payout plan</button>
-    </div>
-    {payouts ? <>
-      <div className="pay-line"><strong>Example schedule</strong><span>Next 7 days</span></div>
-      <div className="pay-line"><span>Design · Weekly</span><b>180 XLM</b></div>
-      <div className="pay-line"><span>Hosting · Monthly</span><b>240 XLM</b></div>
-      <div className="pay-line"><strong>Total due</strong><b>420 XLM</b></div>
-    </> : <>
-      <label className="pay-line">Incoming payment
-        <span><input type="number" min="0" max="1000000" step="1" value={amount}
-          onChange={e => setAmount(e.target.value)} onBlur={() => setAmount(String(total))}/> XLM</span>
+  const [amount, setAmount] = useState("");
+  const [share, setShare] = useState("");
+  const valid = Number(amount) > 0 && share !== "" && Number(share) >= 0 && Number(share) < 100;
+  const split = (value: number) => (value / 1e7).toLocaleString("en", { maximumFractionDigits: 7 }) + " XLM";
+  const total = Math.round(Number(amount) * 1e7);
+  const saved = Math.floor((total * Math.round(Number(share) * 100)) / 10000);
+  return (
+    <div className="pay-planner glass">
+      <strong>Calculate your split</strong>
+      <label className="pay-line">
+        Customer payment
+        <span>
+          <input
+            type="number"
+            min="0.0000001"
+            step="0.0000001"
+            placeholder="Amount"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+          />{" "}
+          XLM
+        </span>
       </label>
-      <div className="pay-strip"><i/><i/><i/></div>
-      <div aria-live="polite">{["Business", "Tax", "Partner"].map((label, i) => {
-        const percent = [70, 20, 10][i];
-        return <div className="pay-line" key={label}><span><i/>{label} · {percent}%</span>
-          <b>{(total * percent / 100).toLocaleString("en", { maximumFractionDigits: 2 })} XLM</b></div>;
-      })}</div>
-    </>}
-  </div>;
+      <label className="pay-line">
+        Reserve
+        <span>
+          <input
+            type="number"
+            min="0"
+            max="99.99"
+            step="0.01"
+            placeholder="Share"
+            value={share}
+            onChange={(e) => setShare(e.target.value)}
+          />{" "}
+          %
+        </span>
+      </label>
+      <div aria-live="polite">
+        {valid && (
+          <div
+            className="pay-strip"
+            style={{ gridTemplateColumns: 100 - Number(share) + "fr " + Number(share) + "fr" }}
+          >
+            <i />
+            <i />
+          </div>
+        )}
+        <div className="pay-line">
+          <span>
+            <i />
+            Business
+          </span>
+          <b>{valid ? split(total - saved) : "—"}</b>
+        </div>
+        <div className="pay-line">
+          <span>
+            <i />
+            Reserve
+          </span>
+          <b>{valid ? split(saved) : "—"}</b>
+        </div>
+      </div>
+    </div>
+  );
 }
 
-export function Welcome({ workspace, onOpen }: {
+export function Welcome({
+  workspace,
+  onOpen,
+}: {
   workspace: WorkspaceSession | null;
   onOpen: (workspace: WorkspaceSession) => void;
 }) {
   const [screen, setScreen] = useState<"home" | "register" | "signin">("home");
-  const [name, setName] = useState("Palm Studio");
+  const [name, setName] = useState("");
   const mac = /Mac/.test(navigator.platform) && navigator.maxTouchPoints < 2;
   const prepared = useRef<{ options: Awaited<ReturnType<typeof prepareSignIn>>; expires: number }>();
   const [preparing, setPreparing] = useState(false);
   const [retry, setRetry] = useState(false);
-  const [live, setLive] = useState<boolean | null>(null);
+  const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     let active = true;
-    api("/api/health").then(data => { if (active) setLive(!!data.writeEnabled); })
-      .catch(() => { if (active) setError("Pay4All is unavailable. Refresh to try again."); });
-    return () => { active = false; };
+    api("/api/health")
+      .then((data) => {
+        if (data.mode !== "testnet" || !data.writeEnabled) throw new Error("Testnet unavailable.");
+        if (active) setReady(true);
+      })
+      .catch(() => {
+        if (active) setError("Pay4All is unavailable. Refresh to try again.");
+      });
+    return () => {
+      active = false;
+    };
   }, []);
   async function warmSignIn() {
     prepared.current = undefined;
@@ -81,9 +134,9 @@ export function Welcome({ workspace, onOpen }: {
     setScreen(next);
     window.scrollTo(0, 0);
   }
-  const start = () => workspace ? onOpen(workspace) : change(live ? "signin" : "register");
+  const start = () => (workspace ? onOpen(workspace) : change("register"));
   const register = screen === "register";
-  const cta = workspace ? "Open dashboard" : live ? "Sign in with a passkey" : "Get started with Face ID";
+  const cta = workspace ? "Open dashboard" : "Get started with Face ID";
   async function submit(e: React.FormEvent, phone = false) {
     e.preventDefault();
     if (busy || preparing) return;
@@ -103,83 +156,221 @@ export function Welcome({ workspace, onOpen }: {
       setBusy(false);
     }
   }
-  return <div className="welcome">
-    <div className="ambient"/>
-    <header className="pay-header">
-      <button disabled={busy || preparing} onClick={() => change("home")} aria-label="Pay4All homepage"><Wordmark/></button>
-      {screen === "home" ? <>
-        <nav aria-label="Product"><a href="#how">How it works</a><a href="#splits">Splits &amp; payouts</a><a href="#security">Security</a></nav>
-        <button className="pay-access" onClick={() => workspace ? onOpen(workspace) : change("signin")}>
-          <IconFace/>{workspace ? "Dashboard" : "Sign in"}
+  return (
+    <div className="welcome">
+      <div className="ambient" />
+      <header className="pay-header">
+        <button disabled={busy || preparing} onClick={() => change("home")} aria-label="Pay4All homepage">
+          <Wordmark />
         </button>
-      </> : <button disabled={busy || preparing} onClick={() => change("home")}>← Back</button>}
-    </header>
-    {screen === "home" ? <main>
-      <section className="pay-intro">
-        <div className="pay-kicker">
-          <svg width="20" height="20" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-            <path d="M4 15A10 10 0 0 1 21 6M24 13A10 10 0 0 1 7 22M1.5 16.8l24-12.2M2.5 23.3l24-12.2" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round"/>
-          </svg>Business payments on Stellar
-        </div>
-        <h1>Your entire payment <span>workflow, in one place.</span></h1>
-        <p>Create invoices, accept XLM payments, automatically divide your earnings and manage payouts to your team. Keep track of it all in one place.</p>
-        <button className="pay-primary" disabled={live === null && !workspace} onClick={start}><IconFace size={22}/>{cta} <span aria-hidden="true">→</span></button>
-        {!workspace && <small>No password needed. You can also use a fingerprint or device PIN.</small>}
-        {error && <p role="alert">{error}</p>}
-      </section>
-      <section className="pay-steps glass" id="how">
-        <h2>Sign in. Send an invoice. Get paid.</h2>
-        <div>
-          <article><IconFace size={26}/><h3>Sign in with Face ID</h3><p>Confirm your business name and create a passkey. Use it whenever you return to your dashboard.</p></article>
-          <article><IconInvoice size={26}/><h3>Send an invoice</h3><p>Price your work in USD, GBP, EUR or NGN. Share a link or QR code with your customer.</p></article>
-          <article><IconRepeat size={26}/><h3>Get paid in XLM</h3><p>Your customer pays once. Pay4All records the payment and sends each share to the right wallet.</p></article>
-        </div>
-      </section>
-      <section className="pay-topic" id="splits">
-        <div><div className="pay-kicker"><IconRepeat/> Splits &amp; payouts</div>
-          <h2>Set money aside.<br/>Pay your team.</h2>
-          <p>Choose how much to keep for your business, set aside for tax and share with a partner. Each payment splits automatically.</p>
-          <p>Schedule regular payouts from your vault. Review each amount and recipient before you approve it with your passkey.</p>
-        </div>
-        <Planner/>
-      </section>
-      <section className="pay-topic" id="security">
-        <div><div className="pay-kicker"><IconLock/>Passkey security</div>
-          <h2>One less password to remember.</h2>
-          <p>When you sign in with Face ID, your device confirms it’s you. Pay4All never sees or stores your face.</p>
-          <button className="pay-link" onClick={start} disabled={live === null}>{cta} →</button>
-        </div>
-        <div className="pay-faq">
-          <details open><summary>How does my passkey work?</summary><p>Your device unlocks your passkey with Face ID, a fingerprint or your screen lock. Pay4All checks the proof from your device each time you sign in.</p></details>
-          <details><summary>How do you check the exchange rate?</summary><p>Pay4All checks three price sources and pauses checkout if a price is stale or too far from the others.</p></details>
-          <details><summary>Does my customer need an account?</summary><p>No. Your customer opens the payment link, reviews the amount and pays without signing in to a business dashboard.</p></details>
-        </div>
-      </section>
-      <footer><Wordmark/><a href="#how">How it works ↑</a></footer>
-    </main> : <main className="pay-auth">
-      <form onSubmit={submit} className="glass">
-        <small>{register ? "Test mode" : "Passkey sign-in"}</small>
-        <div className="pay-face"><IconFace size={46}/></div>
-        <h1>{register ? "Create your workspace" : "Welcome back"}</h1>
-        <p>{register
-          ? "Confirm your business name, then save a passkey to open your workspace."
-          : mac ? "Choose your saved Pay4All passkey. Use Touch ID or your Mac password if prompted."
-            : "Choose your saved Pay4All passkey and unlock it on your device."}</p>
-        {register && <>
-          <label>Business name<input value={name} onChange={e => setName(e.target.value)} maxLength={80} autoComplete="organization" required disabled={busy}/></label>
-          <small>This name appears on invoices. You can change it later.</small>
-          <details><summary>3 test wallets ready</summary><div className="pay-strip"><i/><i/><i/></div>
-            {["Business", "Tax", "Partner"].map((n,i) => <div className="pay-line" key={n}>{n}<b>{[70,20,10][i]}%</b></div>)}
-          </details>
-        </>}
-        {error && <p role="alert">{error}</p>}
-        <button className="pay-primary" disabled={busy || preparing} type="submit"><IconFace/>{busy ? "Waiting for your device…" : preparing ? "Getting ready…" : register ? "Create passkey" : "Sign in with a passkey"}</button>
-        {register && <small>{mac ? "Use Touch ID, a password manager or a nearby phone." : "Use Face ID, your fingerprint or your device PIN."}</small>}
-        {!register && (mac || retry) && <button className="pay-link alternative-device" type="button" disabled={busy || preparing}
-          onClick={e => submit(e, true)}>Use a passkey from another device</button>}
-        {!register && retry && <small>Use a passkey created for {window.location.hostname}.</small>}
-        {live === false && <button className="pay-link" type="button" disabled={busy || preparing} onClick={() => change(register ? "signin" : "register")}>{register ? "Already have a workspace? Sign in" : "Create a new workspace"}</button>}
-      </form>
-    </main>}
-  </div>;
+        {screen === "home" ? (
+          <>
+            <nav aria-label="Product">
+              <a href="#how">How it works</a>
+              <a href="#splits">Splits &amp; Reserve</a>
+              <a href="#security">Security</a>
+            </nav>
+            <button className="pay-access" onClick={() => (workspace ? onOpen(workspace) : change("signin"))}>
+              <IconFace />
+              {workspace ? "Dashboard" : "Sign in"}
+            </button>
+          </>
+        ) : (
+          <button disabled={busy || preparing} onClick={() => change("home")}>
+            ← Back
+          </button>
+        )}
+      </header>
+      {screen === "home" ? (
+        <main>
+          <section className="pay-intro">
+            <div className="pay-kicker">
+              <svg width="20" height="20" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+                <path
+                  d="M4 15A10 10 0 0 1 21 6M24 13A10 10 0 0 1 7 22M1.5 16.8l24-12.2M2.5 23.3l24-12.2"
+                  stroke="currentColor"
+                  strokeWidth="2.3"
+                  strokeLinecap="round"
+                />
+              </svg>
+              Business payments on Stellar
+            </div>
+            <h1>
+              Your entire payment <span>workflow, in one place.</span>
+            </h1>
+            <p>
+              Create invoices, accept XLM payments, automatically divide your earnings and manage payouts to
+              your team. Keep track of it all in one place.
+            </p>
+            <button className="pay-primary" disabled={!ready && !workspace} onClick={start}>
+              <IconFace size={22} />
+              {cta} <span aria-hidden="true">→</span>
+            </button>
+            {!workspace && <small>No password needed. You can also use a fingerprint or device PIN.</small>}
+            {error && <p role="alert">{error}</p>}
+          </section>
+          <section className="pay-steps glass" id="how">
+            <h2>Sign in. Send an invoice. Get paid.</h2>
+            <div>
+              <article>
+                <IconFace size={26} />
+                <h3>Sign in with Face ID</h3>
+                <p>
+                  Enter your business name and create a passkey. Use it whenever you return to your dashboard.
+                </p>
+              </article>
+              <article>
+                <IconInvoice size={26} />
+                <h3>Send an invoice</h3>
+                <p>
+                  Price your work in XLM, USD, GBP, EUR or NGN. Share a link or QR code with your customer.
+                </p>
+              </article>
+              <article>
+                <IconRepeat size={26} />
+                <h3>Get paid in XLM</h3>
+                <p>
+                  Your customer pays once. Pay4All records the payment and sends each share to the right
+                  wallet.
+                </p>
+              </article>
+            </div>
+          </section>
+          <section className="pay-topic" id="splits">
+            <div>
+              <div className="pay-kicker">
+                <IconRepeat /> Splits &amp; Reserve
+              </div>
+              <h2>
+                Choose your split.
+                <br />
+                Set money aside.
+              </h2>
+              <p>
+                Choose how much to keep for your business, set aside for tax and share with a partner. Each
+                payment splits automatically.
+              </p>
+              <p>
+                Set aside part of each payment in Reserve. Send money whenever you’re ready and approve each
+                transfer with your passkey.
+              </p>
+            </div>
+            <Planner />
+          </section>
+          <section className="pay-topic" id="security">
+            <div>
+              <div className="pay-kicker">
+                <IconLock />
+                Passkey security
+              </div>
+              <h2>One less password to remember.</h2>
+              <p>
+                When you sign in with Face ID, your device confirms it’s you. Pay4All never sees or stores
+                your face.
+              </p>
+              <button className="pay-link" onClick={start} disabled={!ready}>
+                {cta} →
+              </button>
+            </div>
+            <div className="pay-faq">
+              <details open>
+                <summary>How does my passkey work?</summary>
+                <p>
+                  Your device unlocks your passkey with Face ID, a fingerprint or your screen lock. Pay4All
+                  checks the proof from your device each time you sign in.
+                </p>
+              </details>
+              <details>
+                <summary>Do I need a wallet?</summary>
+                <p>Create a Pay4All wallet with your passkey or use a Stellar Testnet receiving address.</p>
+              </details>
+              <details>
+                <summary>Does my customer need an account?</summary>
+                <p>
+                  No. Your customer opens the payment link, reviews the amount and pays without signing in to
+                  a business dashboard.
+                </p>
+              </details>
+            </div>
+          </section>
+          <footer>
+            <Wordmark />
+            <a href="#how">How it works ↑</a>
+          </footer>
+        </main>
+      ) : (
+        <main className="pay-auth">
+          <form onSubmit={submit} className="glass">
+            <small>{register ? "Stellar Testnet" : "Passkey sign-in"}</small>
+            <div className="pay-face">
+              <IconFace size={46} />
+            </div>
+            <h1>{register ? "Create your workspace" : "Welcome back"}</h1>
+            <p>
+              {register
+                ? "Enter your business name, then save a passkey to open your workspace."
+                : mac
+                  ? "Choose your saved Pay4All passkey. Use Touch ID or your Mac password if prompted."
+                  : "Choose your saved Pay4All passkey and unlock it on your device."}
+            </p>
+            {register && (
+              <>
+                <label>
+                  Business name
+                  <input
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    maxLength={80}
+                    autoComplete="organization"
+                    required
+                    disabled={busy}
+                  />
+                </label>
+                <small>This name appears on invoices. You can change it later.</small>
+              </>
+            )}
+            {error && <p role="alert">{error}</p>}
+            <button className="pay-primary" disabled={busy || preparing} type="submit">
+              <IconFace />
+              {busy
+                ? "Waiting for your device…"
+                : preparing
+                  ? "Getting ready…"
+                  : register
+                    ? "Create passkey"
+                    : "Sign in with a passkey"}
+            </button>
+            {register && (
+              <small>
+                {mac
+                  ? "Use Touch ID, a password manager or a nearby phone."
+                  : "Use Face ID, your fingerprint or your device PIN."}
+              </small>
+            )}
+            {!register && (mac || retry) && (
+              <button
+                className="pay-link alternative-device"
+                type="button"
+                disabled={busy || preparing}
+                onClick={(e) => submit(e, true)}
+              >
+                Use a passkey from another device
+              </button>
+            )}
+            {!register && retry && <small>Use a passkey created for {window.location.hostname}.</small>}
+            {ready && (
+              <button
+                className="pay-link"
+                type="button"
+                disabled={busy || preparing}
+                onClick={() => change(register ? "signin" : "register")}
+              >
+                {register ? "Already have a workspace? Sign in" : "Create a new workspace"}
+              </button>
+            )}
+          </form>
+        </main>
+      )}
+    </div>
+  );
 }

@@ -1,21 +1,12 @@
-# AGENTS.md — Pay4All
+# Pay4All
 
-## Project Overview
-Pay4All is a Stellar Protocol 30 ("Bell") Soroban application combining:
-- Per-invoice `W...` Muxed Contract Address routing and atomic percentage splits (`contracts/pay4all_router`)
-- 3-feed SEP-40 Multi-Oracle Price Guard & on-chain circuit breaker (`contracts/price_feed` x3)
-- Scheduled recurring payouts
-- Native Protocol 30 NIST FIPS 204 ML-DSA-44 post-quantum emergency freeze & owner recovery
-- WebAuthn `secp256r1` Passkey registration and Stellar Fee-Bump sponsored transactions
+Pay4All runs on Stellar Testnet. Each business uses the Soroban contract in `contracts/business` for passkey approvals, invoice splits, Reserve, schedules and ML-DSA-44 recovery. The API and web app use the same Testnet workflow in development and on Firebase.
 
-## Key Commands
-- `cargo test` — Run all 8 Soroban contract unit & integration tests (includes real FIPS 204 ML-DSA-44 signing via `fips204`).
-- `stellar contract build` — Compile release `wasm32v1-none` contracts into `target/wasm32v1-none/release/`.
-- `npm run verify:testnet` — Verify live deployed Testnet contract state via RPC (no secrets required).
-- `npm run deploy:testnet` — Deploy fresh contracts to Stellar Testnet, run live E2E proofs, update `deployments/testnet.json` and local `.env`.
-- `npm --prefix web run build` — Type-check and build the Vite + React frontend.
-- `npm run demo` or `./scripts/demo.sh` — Start the relayer API (:3001) and web dashboard (:5173).
-
-## Security & Repo Rules
-- NEVER commit `.env` or any Stellar secret keys (`S...`) or ML-DSA private keys.
-- `deployments/testnet.json` must contain ONLY public contract IDs, public addresses (`G...`), public key previews, and public transaction hashes.
+- Use real network transactions. Do not add simulated data, old compatibility routes or substitute results when integrations fail.
+- Never commit .env files, Stellar secret keys or ML-DSA private keys. Deployment manifests must contain public data only.
+- Keep the branch separate from main and use a descriptive branch name without a tool prefix.
+- Run `npm run build` before `npm test` to include the built SPA in the HTTP checks.
+- `npm run dev` runs the API on port 3000 and the web app on port 5173.
+- `npm run verify:testnet` reads the business WASM and recipient accounts. `npm run check:business` creates and exercises a disposable Testnet business.
+- `npm run contracts:business` builds the current contract. `npm run prepare:business` uploads that code to Stellar Testnet and updates deployments/business.json.
+- `cargo test` also covers the independent router and price feed contract tests. These are separate from the hosted business payment flow.

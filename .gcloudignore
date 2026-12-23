@@ -13,9 +13,8 @@ server/*.test.ts
 !api/
 api/*
 !api/*.ts
-!cursor/
-cursor/*
-!cursor/*.js
 !deployments/
 deployments/*
-!deployments/testnet.json
+!deployments/recipients.json
+
+!deployments/business.json

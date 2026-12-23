@@ -1,43 +1,14 @@
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { simulateRead } from "../server/stellar.js";
+import { createHash } from "node:crypto";
+import { rpc } from "@stellar/stellar-sdk";
+import { checkAccount } from "../server/network.js";
 
-const ROOT = resolve(import.meta.dirname, "..");
-const manifest = JSON.parse(readFileSync(resolve(ROOT, "deployments/testnet.json"), "utf8"));
-
-async function main() {
-  const routerId = manifest.contracts.router.id;
-  const sourcePk = manifest.accounts.owner;
-  console.log("=== Pay4All Live Stellar Testnet Verification ===");
-  console.log("Router Contract:", routerId);
-  console.log("Explorer:       ", manifest.contracts.router.url);
-
-  const [status, rules, oracle, invoices, recurring] = await Promise.all([
-    simulateRead({ contractId: routerId, method: "get_status", sourcePublicKey: sourcePk }),
-    simulateRead({ contractId: routerId, method: "get_split_rules", sourcePublicKey: sourcePk }),
-    simulateRead({ contractId: routerId, method: "evaluate_oracles", sourcePublicKey: sourcePk }),
-    simulateRead({ contractId: routerId, method: "list_invoices", sourcePublicKey: sourcePk }),
-    simulateRead({ contractId: routerId, method: "list_recurring", sourcePublicKey: sourcePk }),
-  ]);
-
-  console.log("\nOn-chain Router Status:", status);
-  console.log("Split Rules:", rules);
-  console.log("3-Feed Oracle Health:", {
-    healthy: (oracle as any).healthy,
-    median_price: (oracle as any).median_price,
-    max_deviation_bps: (oracle as any).max_deviation_bps,
-    reason: (oracle as any).reason,
-  });
-  console.log(`Invoices on-chain: ${(invoices as any[]).length}`);
-  console.log(`Recurring schedules on-chain: ${(recurring as any[]).length}`);
-  console.log("\nVerified Testnet Transactions:");
-  for (const [k, v] of Object.entries<any>(manifest.verifiedTransactions)) {
-    console.log(`  - ${k}: ${v.hash} (${v.url})`);
-  }
-  console.log("\n✅ Live Stellar Testnet contract state verified!");
-}
-
-main().catch((err) => {
-  console.error("Verification failed:", err);
-  process.exit(1);
-});
+const manifest = JSON.parse(readFileSync("deployments/business.json", "utf8"));
+const recipients: string[] = JSON.parse(readFileSync("deployments/recipients.json", "utf8"));
+const server = new rpc.Server("https://soroban-testnet.stellar.org");
+const wasm = await server.getContractWasmByHash(Buffer.from(manifest.wasmHash, "hex"));
+const hash = createHash("sha256").update(wasm).digest("hex");
+if (hash !== manifest.wasmHash || manifest.network !== "Testnet") throw Error("Unexpected contract code.");
+console.log("Verified business contract on Stellar Testnet", hash);
+await Promise.all(recipients.map(checkAccount));
+console.log("Verified", recipients.length, "optional Testnet receiving addresses.");
