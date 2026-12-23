@@ -645,17 +645,6 @@
 .live .checkout > .plain {
   align-self: center;
 }
-.live .payer {
-  display: grid;
-  gap: 11px;
-  font-size: 14px;
-  padding: 15px 0;
-  border-block: 1px solid #fff2;
-  text-align: left;
-}
-.live .payer small {
-  font-size: 14px;
-}
 .live .checkout .transaction {
   justify-content: center;
 }
@@ -796,20 +785,6 @@
   }
 }
 @media (min-width: 901px) and (max-height: 800px) {
-  .live .overview-grid .sheet {
-    padding: 18px 22px;
-    gap: 12px;
-  }
-  .live .overview-grid .distribution .line {
-    padding: 8px 0;
-  }
-  .live .overview-grid .activity .line {
-    padding-block: 8px;
-  }
-  .live .overview-grid,
-  .live .overview-grid .stack {
-    gap: 14px;
-  }
   .live .setup-sheet {
     gap: 13px;
   }
@@ -821,9 +796,6 @@
   }
 }
 @media (max-width: 720px) {
-  .live .overview-grid > .stack:last-child {
-    grid-row: 3;
-  }
   .live .balance-pair {
     display: grid;
     grid-template-columns: 1fr;

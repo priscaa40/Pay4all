@@ -127,10 +127,10 @@ export function Welcome({
     }
   }
   function change(next: typeof screen) {
-    if (busy || preparing) return;
+    if (busy) return;
     setRetry(false);
     prepared.current = undefined;
-    if (next === "signin") void warmSignIn();
+    if (next === "signin" && !preparing) void warmSignIn();
     setError("");
     setScreen(next);
     window.scrollTo(0, 0);
@@ -147,7 +147,7 @@ export function Welcome({
     try {
       const cached = prepared.current;
       prepared.current = undefined;
-      const options = cached && cached.expires > Date.now() ? cached.options : undefined;
+      const options = !register && cached && cached.expires > Date.now() ? cached.options : undefined;
       onOpen(await openWorkspace(register ? name.trim() : undefined, { options, phone }));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Sign-in failed. Please try again.");
@@ -162,7 +162,7 @@ export function Welcome({
       <Busy message={busy ? "Waiting for your passkey…" : ""} />
       <div className="ambient" />
       <header className="pay-header">
-        <button disabled={busy || preparing} onClick={() => change("home")} aria-label="Pay4All homepage">
+        <button disabled={busy} onClick={() => change("home")} aria-label="Pay4All homepage">
           <Wordmark />
         </button>
         {screen === "home" ? (
@@ -178,7 +178,7 @@ export function Welcome({
             </button>
           </>
         ) : (
-          <button disabled={busy || preparing} onClick={() => change("home")}>
+          <button disabled={busy} onClick={() => change("home")}>
             ← Back
           </button>
         )}
@@ -270,6 +270,11 @@ export function Welcome({
                 When you sign in with Face ID, your device confirms it’s you. Pay4All never sees or stores
                 your face.
               </p>
+              <h3 className="fee-heading">No network fees.</h3>
+              <p>
+                Send and receive payments without worrying about transaction fees. Pay4All covers them for
+                you.
+              </p>
               <button className="pay-link" onClick={start} disabled={!ready}>
                 {cta} →
               </button>
@@ -360,16 +365,12 @@ export function Welcome({
               </button>
             )}
             {!register && retry && <small>Use a passkey created for {window.location.hostname}.</small>}
-            {ready && (
-              <button
-                className="pay-link"
-                type="button"
-                disabled={busy || preparing}
-                onClick={() => change(register ? "signin" : "register")}
-              >
-                {register ? "Already have a workspace? Sign in" : "Create a new workspace"}
+            <div className="account-switch">
+              <span>{register ? "Already have an account?" : "New to Pay4All?"}</span>
+              <button type="button" disabled={busy} onClick={() => change(register ? "signin" : "register")}>
+                {register ? "Sign in" : "Sign up"}
               </button>
-            )}
+            </div>
           </form>
         </main>
       )}

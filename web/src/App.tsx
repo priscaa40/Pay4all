@@ -26,7 +26,9 @@ import {
   type Customer,
 } from "./payments";
 import type { WorkspaceSession } from "./types";
+import { Overview } from "./Overview";
 import "./live.css";
+import "./overview.css";
 const views = [
   ["home", "Overview", IconHome],
   ["payments", "Payments", IconInvoice],
@@ -416,19 +418,35 @@ function Dashboard() {
       ))}
     </div>
   );
+  const descriptions: Record<string, string> = {
+    payments: "Create and track invoices and payment links.",
+    customers: "Manage your customers and their payment history.",
+    wallet: "Manage your funds and how incoming payments are distributed.",
+    reserve: "Keep money aside and access it whenever you need it.",
+  };
   const viewTitle = (
     <div className="panel-heading workspace-title">
-      <h1>{view === "home" ? "Welcome back, " + d.name : title}</h1>
+      <div>
+        <h1>{view === "home" ? "Welcome back, " + d.name : title}</h1>
+        {descriptions[view] && <p>{descriptions[view]}</p>}
+      </div>
       <div className="btn-row">
         {view === "home" && (
-          <>
-            <button className="btn" onClick={addCustomer}>
-              Add customer
-            </button>
-            <button className="btn" onClick={() => newInvoice("", true)}>
-              Payment link
-            </button>
-          </>
+          <button className="plain create-link" onClick={() => newInvoice("", true)}>
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2" />
+            </svg>
+            Payment link
+          </button>
         )}
         {view === "customers" && (
           <button className="btn primary" onClick={addCustomer}>
@@ -437,6 +455,7 @@ function Dashboard() {
         )}
         {["home", "payments"].includes(view) && (
           <button className="btn primary" onClick={() => newInvoice("", links)}>
+            {view === "home" && <span aria-hidden="true">＋</span>}
             {links ? "New payment link" : "New invoice"}
           </button>
         )}
@@ -451,7 +470,10 @@ function Dashboard() {
   const split = (
     <section className="glass sheet">
       <div className="panel-heading">
-        <h2>Payment split</h2>
+        <div>
+          <h2>Payment split</h2>
+          <p>Choose how each customer payment is divided.</p>
+        </div>
         <button className="plain" onClick={() => show("split")}>
           Edit split
         </button>
@@ -474,11 +496,6 @@ function Dashboard() {
         </button>
       </div>
     </section>
-  );
-  const refresh = (
-    <button className="plain" onClick={() => run(() => post("sync"))}>
-      Refresh
-    </button>
   );
   function content() {
     if (panel === "new")
@@ -603,106 +620,19 @@ function Dashboard() {
       return (
         <>
           {viewTitle}
-          <div className="ledger-grid overview-grid">
-            <section className="sheet glass">
-              <div className="panel-heading">
-                <h2>Balances</h2>
-                {refresh}
-              </div>
-              <div className="balance-pair">
-                <button onClick={() => go("wallet")}>
-                  <small>Business wallet ↗</small>
-                  <strong>{fmt(d.business)}</strong>
-                </button>
-                {hasReserve && (
-                  <button onClick={() => go("reserve")}>
-                    <small>Reserve ↗</small>
-                    <strong>{fmt(d.reserve)}</strong>
-                  </button>
-                )}
-              </div>
-            </section>
-            <section className="sheet glass">
-              <div className="panel-heading">
-                <h2>Customer payments</h2>
-                <button className="plain" onClick={() => go("payments")}>
-                  View payments
-                </button>
-              </div>
-              <div className="balance-pair">
-                <div>
-                  <small>Total received before splits</small>
-                  <strong>{fmt(sum(payments))}</strong>
-                </div>
-                <button onClick={() => go("payments")}>
-                  <small>Unpaid invoices ↗</small>
-                  <strong>{outstanding.length}</strong>
-                </button>
-              </div>
-            </section>
-            <div className="stack">
-              <section className="sheet glass">
-                <div className="panel-heading">
-                  <h2>Unpaid invoices</h2>
-                  <button className="plain" onClick={() => go("payments")}>
-                    All invoices
-                  </button>
-                </div>
-                {invoiceList(outstanding.slice(0, 3), "You have no unpaid invoices.")}
-              </section>
-              <section className="sheet glass">
-                <div className="panel-heading">
-                  <h2>Recent activity</h2>
-                  <button className="plain" onClick={() => go("wallet")}>
-                    View all
-                  </button>
-                </div>
-                <Activity invoices={d.invoices} items={d.history.slice(0, 4)} />
-              </section>
-            </div>
-            <div className="stack">
-              {split}
-              <section className="sheet glass">
-                <div className="panel-heading">
-                  <h2>Scheduled payments</h2>
-                  <button className="plain" onClick={() => go("reserve")}>
-                    View Reserve
-                  </button>
-                </div>
-                {next ? (
-                  <>
-                    <div className="line">
-                      <span>
-                        {next.label}
-                        <small>
-                          {next.due * 1000 <= Date.now()
-                            ? "Due now"
-                            : new Date(next.due * 1000).toLocaleString()}
-                        </small>
-                      </span>
-                      <b>{fmt(next.amount)}</b>
-                    </div>
-                    {BigInt(next.amount) > BigInt(d.reserve) && (
-                      <p>
-                        Reserve needs another {fmt(BigInt(next.amount) - BigInt(d.reserve))} for this payment.
-                      </p>
-                    )}
-                  </>
-                ) : (
-                  <p>{plans.length ? "All schedules are paused." : "No upcoming payments."}</p>
-                )}
-                <button
-                  className="btn"
-                  onClick={() => {
-                    go("reserve");
-                    schedule();
-                  }}
-                >
-                  Schedule payment
-                </button>
-              </section>
-            </div>
-          </div>
+          <Overview
+            data={d}
+            labels={labels}
+            next={next}
+            hasReserve={hasReserve}
+            go={go}
+            schedule={() => {
+              go("reserve");
+              schedule();
+            }}
+            refresh={() => run(() => post("sync"))}
+            edit={() => show("split")}
+          />
         </>
       );
     if (view === "payments") {
@@ -713,6 +643,16 @@ function Dashboard() {
         <>
           {viewTitle}
           <section className="sheet glass">
+            <div className="payment-totals">
+              <div>
+                <small>Total received before splits</small>
+                <strong>{fmt(sum(payments))}</strong>
+              </div>
+              <div>
+                <small>Unpaid invoices</small>
+                <strong>{outstanding.length}</strong>
+              </div>
+            </div>
             <div className="subnav">
               {["Invoices", "Payment links"].map((label, i) => (
                 <button
@@ -729,7 +669,7 @@ function Dashboard() {
             </div>
             <p>
               {links
-                ? "Share one link and accept multiple payments for the same amount."
+                ? "Share one link and accept payments from multiple customers."
                 : "Request a one-time payment from a customer."}
             </p>
             <input
@@ -868,7 +808,10 @@ function Dashboard() {
           </div>
           <section className="glass sheet">
             <div className="panel-heading">
-              <h2>Scheduled payments</h2>
+              <div>
+                <h2>Scheduled payments</h2>
+                <p>Set up recurring payments and approve each one when it’s due.</p>
+              </div>
               <button className="btn primary" onClick={() => schedule()}>
                 Schedule payment
               </button>

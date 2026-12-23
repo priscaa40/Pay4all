@@ -12,6 +12,7 @@ import {
   execute,
   relay,
   rulesXdr,
+  walletBalance,
 } from "../server/network.js";
 import { scAddress, scI128, scU64, buildMuxedContractAddress } from "../server/stellar.js";
 import { readFileSync } from "node:fs";
@@ -63,7 +64,23 @@ const pay = router.call(
   scU64(0),
   settlement(contract, "1", payer.publicKey(), "100000000", 0),
 );
-console.log("Confirmed payment", await execute(pay, payer));
+const before = await walletBalance(payer.publicKey());
+const payment = await execute(pay, payer);
+console.log("Confirmed payment", payment);
+const receipt = await fetch("https://horizon-testnet.stellar.org/transactions/" + payment.hash, {
+  signal: AbortSignal.timeout(12000),
+});
+assert.ok(receipt.ok, "Horizon could not verify the sponsored transaction");
+const recorded = await receipt.json();
+assert.equal(recorded.successful, true);
+assert.equal(recorded.fee_bump_transaction.hash, payment.hash);
+assert.equal(recorded.source_account, payer.publicKey());
+assert.equal(recorded.fee_account, (await relay("SPONSOR")).publicKey());
+assert.notEqual(recorded.source_account, recorded.fee_account);
+assert.ok(BigInt(recorded.fee_charged) > 0n);
+const after = await walletBalance(payer.publicKey());
+assert.equal(BigInt(before.balance) - BigInt(after.balance), 100000000n);
+console.log("Verified Pay4All covered the fee and the payer spent exactly 10 XLM");
 await assert.rejects(() => execute(pay, payer));
 let current = await balances(contract);
 console.log(current);
@@ -76,7 +93,7 @@ console.log("Confirmed balances and approvals");
 
 const { rateAuthority, minorUnits } = await import("../server/settlement.js");
 const { quote } = await import("../server/rates.js");
-const { walletBalance, checkRecipient } = await import("../server/network.js");
+const { checkRecipient } = await import("../server/network.js");
 await checkRecipient(contract);
 const signer = rateAuthority();
 const terms = { currency: "USD", local: "500", secret: signer.secret };

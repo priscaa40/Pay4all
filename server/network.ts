@@ -3,6 +3,7 @@ import {
   Address,
   Asset,
   Contract,
+  FeeBumpTransaction,
   Keypair,
   Networks,
   Operation,
@@ -105,25 +106,43 @@ export async function relay(kind: "SPONSOR" | "PAYER") {
   if (existing) return existing;
   const task = (async () => {
     const kp = Keypair.random();
-    try {
-      await fundWithFriendbot(kp.publicKey());
-      for (let n = 0; n < 10; n++) {
-        try {
-          await node.getAccount(kp.publicKey());
-          return kp;
-        } catch {
-          await new Promise((r) => setTimeout(r, 900));
-        }
-      }
-    } catch {
-      /* a faucet outage must never become a successful payment */
-    }
+    await activateTestWallet(kp.publicKey());
+    return kp;
+  })().catch((e) => {
     keys.delete(kind);
-    throw new InputError("The Testnet faucet is unavailable. Try again in a moment.");
-  })();
+    throw e;
+  });
   keys.set(kind, task);
   return task;
 }
+export async function activateTestWallet(address: string) {
+  await fundWithFriendbot(address).catch(() => {
+    throw new InputError("Couldn’t fund a new Testnet wallet. Try again in a moment.");
+  });
+  for (let n = 0; n < 10; n++) {
+    try {
+      return await node.getAccount(address);
+    } catch {
+      await new Promise((r) => setTimeout(r, 900));
+    }
+  }
+  throw new InputError("The new Testnet account isn’t available yet. Try again in a moment.");
+}
+
+// Only wrap transactions prepared by Pay4All. The SDK adds the Soroban
+// resource fee to the inclusion fee for the inner and outer operations.
+export async function sponsorTransaction(signed: Transaction) {
+  const sponsor = await relay("SPONSOR");
+  if (!signed.signatures.length || signed.source === sponsor.publicKey())
+    throw new InputError("Choose a separate wallet and sign the payment first.");
+  const tx = TransactionBuilder.buildFeeBumpTransaction(sponsor.publicKey(), "1000", signed, network);
+  tx.sign(sponsor);
+  return tx;
+}
+export function submission(envelope: string) {
+  return TransactionBuilder.fromXDR(envelope, network);
+}
+
 export async function build(address: string, op: xdr.Operation) {
   const account = await node.getAccount(address);
   const raw = new TransactionBuilder(account, { fee: "1000", networkPassphrase: network })
@@ -142,7 +161,7 @@ export async function build(address: string, op: xdr.Operation) {
 export function decode(tx: string) {
   return new Transaction(tx, network);
 }
-export async function broadcast(tx: Transaction) {
+export async function broadcast(tx: Transaction | FeeBumpTransaction) {
   const hash = Buffer.from(tx.hash()).toString("hex");
   let sent = false;
   for (let i = 0; i < 20; i++) {
@@ -168,7 +187,7 @@ export async function execute(op: xdr.Operation, signer?: Keypair) {
   const k = signer || (await relay("SPONSOR"));
   const tx = await build(k.publicKey(), op);
   tx.sign(k);
-  return broadcast(tx);
+  return broadcast(signer ? await sponsorTransaction(tx) : tx);
 }
 export async function deploy(key: Buffer, origin: string, wasmHash: string, salt = randomBytes(32)) {
   const sponsor = await relay("SPONSOR");
@@ -234,7 +253,7 @@ export function issue(
     }),
   );
 }
-export async function confirmed(tx: Transaction) {
+export async function confirmed(tx: Transaction | FeeBumpTransaction) {
   const hash = Buffer.from(tx.hash()).toString("hex");
   const got = await node.getTransaction(hash);
   return got.status === "SUCCESS"
@@ -261,18 +280,14 @@ export async function walletBalance(address: string) {
   return { balance: String(total), available: String(total - minimum - stroops(native.selling_liabilities)) };
 }
 
-// The faucet only funds new accounts. Credit the service's own Testnet
-// checkout wallet with an actual XLM transfer, never a caller-supplied address.
-export async function fundCheckout(payer: Keypair) {
+// Only called for an issued checkout wallet with a confirmed shortfall.
+export async function fundCheckout(payer: string) {
   const source = Keypair.random();
-  await fundWithFriendbot(source.publicKey());
-  const account = await node.getAccount(source.publicKey());
+  const account = await activateTestWallet(source.publicKey());
   const tx = new TransactionBuilder(account, { fee: "1000", networkPassphrase: network })
-    .addOperation(
-      Operation.payment({ destination: payer.publicKey(), asset: Asset.native(), amount: "9998" }),
-    )
+    .addOperation(Operation.payment({ destination: payer, asset: Asset.native(), amount: "9998" }))
     .setTimeout(90)
     .build();
   tx.sign(source);
-  return broadcast(tx);
+  return broadcast(await sponsorTransaction(tx));
 }
