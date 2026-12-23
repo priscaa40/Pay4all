@@ -20,7 +20,7 @@
     "web:dev": "npm --prefix web run dev",
     "web:build": "npm --prefix web run build",
     "build": "npm ci --prefix web && npm run web:build && npm run server:build",
-    "test": "tsx --test server/*.test.ts",
+    "test": "tsx --test server/*.test.ts web/test/*.test.ts",
     "start": "node server-dist/server/index.js",
     "demo": "concurrently -n API,WEB -c cyan,green \"npm run server\" \"npm run web:dev\"",
     "server:build": "tsc -p tsconfig.server.json && mkdir -p server-dist/cursor && cp cursor/*.js server-dist/cursor/"

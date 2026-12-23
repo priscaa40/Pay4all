@@ -111,6 +111,7 @@ export interface AppState {
   liveOnline: boolean;
   liveError?: string;
   practiceWallets?: Record<string, string>;
+  linkedWallet?: string;
   businessName?: string;
   setupComplete?: boolean;
   activity?: ActivityItem[];

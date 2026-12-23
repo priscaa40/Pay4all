@@ -57,16 +57,16 @@ export async function beginPasskey(
   const target = action === "payout" ? payoutTarget(input.payout!) : action;
   const options = action === "register"
     ? await generateRegistrationOptions({
-        rpName: "Pay4All", rpID, userName: name, userDisplayName: name,
+        rpName: "Pay4All", rpID, timeout: 120_000, userName: name, userDisplayName: name,
         attestationType: "none", supportedAlgorithmIDs: [-7],
         authenticatorSelection: { residentKey: "required", userVerification: "required" },
       })
     : await generateAuthenticationOptions({
-        rpID, userVerification: "required",
+        rpID, timeout: 120_000, userVerification: "required",
         allowCredentials: currentKey ? [{ id: Buffer.from(currentKey, "hex").toString("base64url") }] : undefined,
       });
   state().approvals.delete(cookie);
-  state().pending.set(cookie, { action, origin, name, target, challenge: options.challenge, expires: Date.now() + 120_000 });
+  state().pending.set(cookie, { action, origin, name, target, challenge: options.challenge, expires: Date.now() + 180_000 });
   return options;
 }
 

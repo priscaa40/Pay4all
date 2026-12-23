@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { shareTotal, sharesAreValid, stellarAddressError } from "./address";
 import { api, downloadCsv, useDevicePasskey } from "./api";
 import { Overview, Customers, Wallets } from "./WorkspacePanels";
+import { WalletButton } from "./WalletButton";
 import { Welcome, Wordmark } from "./Welcome";
 import { IconCustomers, IconWallet, IconFace, IconHome, IconInvoice, IconRepeat, IconSearch, IconSettings, IconShield } from "./icons";
 import { fmtLocal, fmtXlm, invoiceMoney, price14ToUsd, xlmNumber } from "./money";
@@ -950,8 +951,22 @@ function MerchantApp({ path }: { path: string }) {
             {(view === "home" || view === "customers" || view === "wallets") && (
               <div className="panel-heading workspace-title">
                 <h1>{view === "home" ? workspace.businessName : view === "customers" ? "Customers" : "Wallets & splits"}</h1>
-                {view !== "wallets" && (view !== "home" || state.invoices.length > 0) &&
-                  <button className="btn primary" onClick={() => invoiceFor("")}>+ New invoice</button>}
+                <div className="title-actions">
+                  {practice && view !== "customers" && <WalletButton linked={state.linkedWallet} disabled={!!busy || frozen}
+                    onSaved={(wallets, linkedWallet) => {
+                      const next = { ...workspace, wallets };
+                      saveWorkspace(next);
+                      setWorkspace(next);
+                      setSetupMain(wallets.main);
+                      setState(current => current && ({
+                        ...current, linkedWallet, accounts: { ...current.accounts, mainWallet: wallets.main },
+                        splitRules: current.splitRules.map(rule => rule.label === "MAIN" ? { ...rule, recipient: wallets.main } : rule),
+                      }));
+                      setToast({ kind: "ok", text: linkedWallet ? "Testnet wallet connected." : "Previous Business wallet restored." });
+                    }}/>}
+                  {view !== "wallets" && (view !== "home" || state.invoices.length > 0) &&
+                    <button className="btn primary" onClick={() => invoiceFor("")}>+ New invoice</button>}
+                </div>
               </div>
             )}
             {(view === "customers" || (view === "payouts" && !createdPayout && !creatingPayout) ||

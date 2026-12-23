@@ -218,6 +218,10 @@ If any of `OWNER_SECRET`, `SPONSOR_SECRET`, `PAYER_SECRET` or `PAY4ALL_OWNER_PAS
 3. Sign out, then sign in using the same passkey on the same site. Pay4All looks up the workspace by its registered credential. Clearing browser storage does not delete the server copy.
 4. Create a payout schedule, simulate its due date and select **Send now**. Confirm the amount and recipient with your passkey. An approval works once for the reviewed payout and expires after one minute.
 
+**Optional Stellar Testnet wallet.** After signing in, select **Connect wallet** on Home or Wallets & splits. Open the Varial (formerly Freighter) browser extension, select Testnet and approve sharing the public address. Pay4All checks the network passphrase before and after approval and verifies that the selected account is still the same. The address replaces the Business recipient on new test invoices. Existing invoices keep their original recipients. Disconnect to restore the previous Business address.
+
+The passkey remains the sign-in method. Connecting a wallet neither verifies ownership by signature nor requests spending permission. Test payments stay in the simulated ledger and do not move funds in the extension.
+
 The server stores passkey public keys with the test workspaces. Sessions last up to 12 hours. Firestore-backed sessions survive API restarts. With local file storage, sessions expire on restart and the default workspace file under `/tmp` is temporary. Use one server with a persistent `PAY4ALL_STORE_PATH` for durable file-backed accounts. Legacy workspaces created without a passkey cannot use passkey sign-in.
 
 The three Testnet price feeds implement SEP-40 `lastprice()` and remain admin-updatable. Safety can raise Feed #3 by 25% with **Test a bad price**, which trips the real on-chain circuit breaker when live writes are enabled, then restore the feed and resume payments. In test mode the same controls pause and restore checkout with test prices.
