@@ -142,9 +142,9 @@ Payllar uses dedicated sponsorship accounts and Stellar fee-bump transactions to
 
 ### Account security and recovery
 
-Payllar supports emergency account freezing and passkey recovery using ML-DSA-44 post-quantum signatures.
+Owners can freeze their Payllar account with a passkey to stop payments and scheduled transfers. They can also create a recovery file in the browser and store it offline.
 
-Recovery keys are generated in the browser and can be downloaded for offline storage.
+If the owner loses their passkey, the browser uses the recovery file to sign a request to replace it. The contract verifies the ML-DSA-44 signature, registers the new passkey and unfreezes the account. The recovery key works once. Create a fresh recovery file after regaining access.
 
 ## Verify on Stellar
 
@@ -158,7 +158,22 @@ The following transactions were executed on Stellar Testnet through Payllar.
 | Automatic scheduled payment from a reserve | [View transaction ↗](https://stellar.expert/explorer/testnet/tx/84d8ae90f7fba32c8385e0acd94d7e19feb09b624081e03ef73a02eb76af415d) |
 | Automatic replenishment of a savings goal | [View transaction ↗](https://stellar.expert/explorer/testnet/tx/20edb1913729bd20dafe9084ecf1c1483eb67beefbb615cf03adc991a74849b7) |
 
-Each business receives a separate contract address during onboarding. The shared contract code is available through the deployment manifest.
+### Freeze and recovery
+
+The [recovery check](scripts/check-recovery.ts) used a [separate Testnet business](https://stellar.expert/explorer/testnet/contract/CATH7PG5LVYNTGKNYWUMQPMAH5RXZOVDF46HMZ4X6PAZMOMPZJJYEKVF) running the same contract code.
+
+| Check | Stellar Testnet evidence |
+|---|---|
+| Set up the account | [Deploy the business contract](https://stellar.expert/explorer/testnet/tx/839e000a97f160c32ebe1ff524eeb8d05364e67460bbe504fa08629685a1dfe9) · [Register the recovery public key](https://stellar.expert/explorer/testnet/tx/db49fb88b41989c202bfc85b4a59905a5d9a0d4cfed5641d4e445b761703373f) |
+| Freeze the account | [Approve the emergency freeze](https://stellar.expert/explorer/testnet/tx/133d8db9f33676cc1a1a3174bf7b9a6de598df7475dc4ab75d178ace9750dfed) |
+| Replace the owner key | [Recover with ML-DSA-44](https://stellar.expert/explorer/testnet/tx/c095d28e253466fdba353429afe3f334809af035f735e0c8bb90142b4b3c5426) |
+| Confirm access | [Set a 1 XLM reserve transfer limit with the replacement key](https://stellar.expert/explorer/testnet/tx/80d9800b49e920df27c97e2fe8686f3524c1c2e5729692a001880cb67c418a6b) |
+
+The contract rejected the same limit change while frozen and again when signed by the old key after recovery. These checks stopped at Stellar preflight, so they have no transaction hashes.
+
+### Deployment
+
+Each business receives a separate contract address during onboarding. The [deployment manifest](deployments/business.json) identifies the shared [business contract](contracts/business/src/lib.rs) by its WASM hash and upload transaction.
 
 **Business contract WASM hash**
 
@@ -220,6 +235,14 @@ Run the end-to-end business contract checks against Stellar Testnet.
 npm run check:business
 ```
 
+To verify freezing and recovery independently, run this command from the repository root.
+
+```bash
+npm run check:recovery
+```
+
+The check deploys a disposable contract on Stellar Testnet and prints the public transaction hashes. It uses temporary signing keys in memory. To try device passkeys, use the [live application](https://payllar.web.app).
+
 Run the Rust contract tests with the Rust toolchain installed.
 
 ```bash
@@ -241,3 +264,7 @@ The current deployment uses Testnet assets and depends on Stellar Testnet infras
 **Prisca Chidimma** — [@priscaa40](https://github.com/priscaa40)
 
 Developed with AI-assisted coding tools.
+
+## License
+
+Payllar is available under the [MIT License](LICENSE).
