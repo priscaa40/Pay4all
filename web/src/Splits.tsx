@@ -181,7 +181,7 @@ export function Splits({ data, save, busy, cancel, recover }: Props) {
         <>
           {own === null ? (
             <>
-              <p>Choose how you’ll receive payments on Stellar Testnet.</p>
+              <p>This is where your share of each payment will go.</p>
               <button className="choice" disabled={locked} onClick={chooseManaged}>
                 <IconFace />
                 <span>

@@ -65,10 +65,8 @@ type Change = {
 export type Attempt = {
   preview?: {
     address: string;
-    balance: string;
     available: string;
     amount: string;
-    fee?: string;
     shortfall?: string;
   };
   id: string;
@@ -77,11 +75,13 @@ export type Attempt = {
   until: number;
   challenge?: string;
   tx?: string;
-  signer?: "PAYER" | "SPONSOR" | "external";
+  signer?: "PAYER" | "SPONSOR" | "external" | "test";
+  sponsored?: string;
   token?: string;
   nonce?: string;
 };
 export type Entry = {
+  scheduleLabel?: string;
   id: string;
   kind: string;
   at: string;
@@ -383,8 +383,7 @@ export async function preparePayment(b: Business, input: any, invoice?: Invoice)
   const external = input.source === "external";
   need(external || (invoice && input.source === "test"), "Choose a Testnet wallet.");
   if (invoice) need(invoice.status === "open", "This payment is closed.");
-  const funded = external ? null : await relay("PAYER");
-  const payer = funded ? funded.publicKey() : String(input.address);
+  const payer = String(input.address);
   if (external) {
     need(input.networkPassphrase === network, "Switch your wallet to Stellar Testnet.");
     await checkAccount(payer);
@@ -407,12 +406,12 @@ export async function preparePayment(b: Business, input: any, invoice?: Invoice)
       "This payment is too small for the selected split.",
     );
     let funds = await walletBalance(payer);
-    if (funded && input.fund === true && BigInt(funds.available) < BigInt(value) + 1000000n) {
-      await fundCheckout(funded);
+    if (!external && input.fund === true && BigInt(funds.available) < BigInt(value)) {
+      await fundCheckout(payer);
       funds = await walletBalance(payer);
     }
-    preview = { address: payer, amount: value, ...funds };
-    if (BigInt(funds.available) <= BigInt(value)) {
+    preview = { address: payer, amount: value, available: funds.available };
+    if (BigInt(funds.available) < BigInt(value)) {
       preview.shortfall = String(BigInt(value) - BigInt(funds.available));
       return { id: uid(), until, change: { kind: "Payment" }, preview };
     }
@@ -433,12 +432,6 @@ export async function preparePayment(b: Business, input: any, invoice?: Invoice)
     change = { kind: "Deposit", amount: n, target: payer };
   }
   const tx = await build(payer, call);
-  if (preview) {
-    preview.fee = tx.fee;
-    const gap = BigInt(preview.amount) + BigInt(tx.fee) - BigInt(preview.available);
-    if (gap > 0n) return { id: uid(), until, change, preview: { ...preview, shortfall: String(gap) } };
-  }
-  if (funded) tx.sign(funded);
   return {
     id: uid(),
     change,
@@ -446,7 +439,7 @@ export async function preparePayment(b: Business, input: any, invoice?: Invoice)
     token: invoice?.token,
     preview,
     tx: tx.toXDR(),
-    signer: external ? "external" : "PAYER",
+    signer: external ? "external" : "test",
   };
 }
 export function apply(b: Business, a: Attempt, hash: string) {
@@ -470,6 +463,7 @@ export function apply(b: Business, a: Attempt, hash: string) {
     row.invoice = c.invoice.id;
   }
   if (c.schedule) {
+    row.scheduleLabel = c.schedule.label;
     b.schedules = [c.schedule, ...b.schedules.filter((s) => s.id !== c.schedule!.id)];
   }
   if (c.voidId) {
@@ -477,7 +471,7 @@ export function apply(b: Business, a: Attempt, hash: string) {
     row.invoice = inv.id;
     if (c.kind === "Payment") {
       if (!inv.reusable) inv.status = "paid";
-      row.funded = a.signer === "PAYER";
+      row.funded = a.signer === "test";
       row.reference = c.reference;
       row.allocations = divide(c.amount!, inv.rules);
       if (!inv.reusable) inv.amount = c.amount!;

@@ -11,6 +11,7 @@ export type Workspace = {
     counter: number;
   } | null;
   ledger?: Business;
+  checkoutWallets?: Record<string, { token: string; address: string; expires: number }>;
   recoveryTx?: { contract: string; tx: string; until: number };
 };
 let loaded = false;

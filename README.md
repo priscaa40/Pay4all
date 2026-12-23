@@ -1,20 +1,20 @@
 # Pay4All
 
-[Open Pay4All](https://pay4all-stellar.web.app) · [Stellar Testnet payment](https://stellar.expert/explorer/testnet/tx/a5c90da2313c2c78a9ccfae1c29cadc2c22eae49ec6213fa8738e5c1c9e1e5b6)
+[Open Pay4All](https://pay4all-stellar.web.app) · [Sponsored 10,001 XLM payment on Stellar Testnet](https://stellar.expert/explorer/testnet/tx/31af0d4af672476959382dee8c1ac8a4a01c71886d8148903e76faaea13cf1a2)
 
 Pay4All lets a business invoice customers, share reusable payment links and split each XLM payment across several destinations in one transaction. Each business has a separate Soroban contract. A passkey controls the contract, so the owner can approve actions using Face ID, Touch ID or another verification method supported by their device.
 
 ## Try it
 
-1. Enter a business name and create a passkey. Sign in on the same hostname when you return.
+1. Choose **Get started with Face ID**, enter a business name and create a passkey. Use **Sign in** when you return to the same hostname. You can switch between **Sign in** and **Sign up** on either form.
 2. Choose **Create a Pay4All wallet** or **Use my own wallet**. For an external wallet, enter an active Stellar Testnet public address or import it from Varial (Freighter). A receiving address alone cannot authorize a debit.
 3. Start with 100% going to your **Business wallet**. Turn on **Set aside money in Reserve** or **Pay another recipient** to change the split. Choose **Proceed** to check all addresses and percentages, then authorize with your passkey. With a Pay4All wallet you can explicitly select a public Testnet recipient that you do not control.
 4. Save a customer under **Customers** or add one while creating an invoice. **Payments** has separate tabs for one-time invoices and reusable XLM payment links. Invoices show an automatic XLM estimate when you enter a local currency amount.
-5. Open checkout in another tab. Customers can sign with their own Stellar Testnet wallet or select a funded test wallet without a Pay4All account. Review the address, available XLM, amount and network fee before paying. If the supplied wallet is short, **Add test XLM** funds it through a real Testnet transfer. A top-up never approves a purchase.
-6. Open the receipt on Stellar and compare the credits with the split. **Balances** shows only the business's own money. **Customer payments** shows the gross amount received before splits and excludes test funding. Recipient addresses appear in **Payment split**.
+5. Open checkout in another tab. Customers can sign with their own Stellar Testnet wallet or select a funded test wallet without a Pay4All account. The wallet menu shows spendable XLM and the address. Pay4All covers the network fee. If the supplied wallet is short, **Add test XLM** funds it through a real Testnet transfer. A top-up never approves a purchase.
+6. Open the receipt on Stellar and compare the credits with the split. **Total balance** combines the Business wallet and Reserve. Select **Show exact amounts** to see all seven decimal places when needed. **Payments** shows the amount received before splits and the unpaid invoice count. It excludes starter funds. Recipient addresses appear in **Payment split**.
 7. Open **Reserve** to transfer between balances, pay another recipient or schedule a payment. Each due payment requires approval. The business cannot schedule a payment to its own address.
 
-The Testnet release checks include a [USD 500 invoice](https://stellar.expert/explorer/testnet/tx/431d1504638a610db1452b21125542aa21f4fd5095b6e5c9f3cf7c60e73d49fb), a [scheduled payment to another account](https://stellar.expert/explorer/testnet/tx/7a8a2988ad48befdee26c46ee2e6deb0eb349242d13fcd49a16ac52cf9c47b03), an [externally signed NGN checkout](https://stellar.expert/explorer/testnet/tx/3a8ce862a96602a63164ba0b6130eebf39b57d3b8472f18da9cfa15e40566287) and a [deposit from an external account](https://stellar.expert/explorer/testnet/tx/8780386d674eba68a9138185a0adbe13d298ffb910ac8aee1372147ed1398404).
+The Testnet release checks include a [sponsored USD 500 invoice](https://stellar.expert/explorer/testnet/tx/0b21e44968284698ad1f0258614d01140ea112cf732ab6085e06a7b9d344d07a), a [scheduled payment to another account](https://stellar.expert/explorer/testnet/tx/edd7710eb3bdc4a1ee8e18aae38d6dbb0bcd2ac555edeb6a96ebc6dc45e5d2e0), an [externally signed NGN checkout](https://stellar.expert/explorer/testnet/tx/a8d81525a5b31da9c6a788bc5f913c66fc6ee79a06af139ec32812e90a81ff02) and a [deposit from an external account](https://stellar.expert/explorer/testnet/tx/07a1f0d7af61738deaf22cd9aaa8e766b8241ee03548298d5e3e33a497cbff58).
 
 ## How money moves
 
@@ -52,7 +52,9 @@ The verification command reads the deployed WASM and optional recipient accounts
 
 To publish changed contract code, install the Stellar CLI and the Rust target `wasm32v1-none`, run `npm run contracts:business` and then `npm run prepare:business`. This uploads the WASM, writes only the public hash and upload transaction to [deployments/business.json](deployments/business.json), and keeps local Testnet keys in the ignored `.env.testnet` file. Newly created businesses use that hash. This release starts a new ledger for each passkey. Returning testers set up a receiving wallet again. Previous invoices and schedules are outside the new ledger.
 
-Firebase Hosting serves the built frontend and routes API requests to Cloud Run in us-central1. The service uses Firestore through its service identity. Each workspace and its history currently share one Firestore document. This is a Testnet deployment with a document size limit, temporary Testnet accounts and reliance on Friendbot. Hosted sponsor and test payer keys exist only in process memory. The sponsor covers fees for business contract actions. Personal wallets show their transaction fees before signing.
+Firebase Hosting serves the built frontend and routes API requests to Cloud Run in us-central1. The service uses Firestore through its service identity. Each workspace and its history currently share one Firestore document. This is a Testnet deployment with a document size limit, temporary Testnet accounts and reliance on Friendbot. The hosted sponsor and starter funding accounts use separate keys held in process memory. Each checkout that uses a test wallet creates a fresh non-exportable browser key and funds the public address through Friendbot. The key lasts for that page only. Its funding authorization is scoped to the payment link and expires after an hour.
+
+Pay4All covers the network fee for passkey actions, checkout and Reserve deposits. For wallet payments, the payer signs the prepared transaction. The API wraps that transaction in a Stellar fee bump signed by a separate sponsor, saves the signed envelope and submits it. Receipt links and confirmation checks use the outer transaction hash. The payer still needs to maintain the Stellar account minimum.
 
 ## Acknowledgments
 

@@ -4,7 +4,7 @@ import express, { type Request, type Response } from "express";
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { randomBytes } from "node:crypto";
-import { Contract } from "@stellar/stellar-sdk";
+import { Contract, StrKey } from "@stellar/stellar-sdk";
 import {
   findCredential,
   workspace,
@@ -30,6 +30,9 @@ import {
   checkAccount,
   balances,
   broadcast,
+  activateTestWallet,
+  sponsorTransaction,
+  submission,
   confirmed,
   decode,
   deploy,
@@ -252,17 +255,27 @@ function attempt(b: Business, id: string, token?: string) {
   need(a && a.id === id && a.token === token, "This approval expired. Refresh and try again.");
   return a;
 }
+// A wallet preview is not a submission. Persist the sponsored envelope before
+// broadcasting so a retry on another instance can look up the same outer hash.
+function envelope(a: Attempt) {
+  return a.signer === "test" || a.signer === "external" ? a.sponsored : a.tx;
+}
 function store(b: Business, a: Attempt) {
   const now = Date.now() / 1000;
   for (const [id, item] of Object.entries(b.pending))
-    if (item.until < now - 86400 || (!item.tx && item.until < now)) delete b.pending[id];
+    if (item.until < now - 86400 || (!envelope(item) && item.until < now)) delete b.pending[id];
   need(
     b.pending[a.id] || Object.keys(b.pending).length < 40,
     "There are too many pending requests. Try later.",
   );
   b.pending[a.id] = a;
   persistSessions();
-  return { id: a.id, challenge: a.challenge, tx: a.signer === "external" ? a.tx : undefined };
+  return {
+    id: a.id,
+    challenge: a.challenge,
+    tx: a.signer === "external" ? a.tx : undefined,
+    hashToSign: a.signer === "test" ? Buffer.from(decode(a.tx!).hash()).toString("base64") : undefined,
+  };
 }
 function finish(s: Workspace, a: Attempt, result: { hash: string; result: any }) {
   const b = s.ledger!;
@@ -286,19 +299,34 @@ async function submit(s: Workspace, body: any, token?: string) {
   if (previous && (!token || b.invoices.some((i) => i.id === previous.invoice && i.token === token)))
     return { hash: previous.hash };
   const a = attempt(b, body.id, token);
-  need(a.tx && a.signer, "Approve this action first.");
-  let tx = decode(a.tx);
-
+  const xdr = envelope(a);
+  need(xdr, "Approve this action first.");
   need(a.until * 1000 > Date.now(), "This request expired. Try again.");
-  if (a.signer === "external") {
-    const signed = decode(body.signed);
-    need(
-      Buffer.from(signed.hash()).equals(Buffer.from(tx.hash())) && signed.signatures.length,
-      "Wallet transaction changed.",
-    );
-    tx = signed;
-  } else need(tx.signatures.length, "This transaction needs a new approval.");
-  return finish(s, a, await broadcast(tx));
+  return finish(s, a, await broadcast(submission(xdr)));
+}
+async function authorizePayment(b: Business, body: any, token?: string) {
+  const a = attempt(b, body.id, token);
+  need(a.tx && (a.signer === "external" || a.signer === "test"), "Choose a wallet first.");
+  need(a.until * 1000 > Date.now(), "This request expired. Review the amount again.");
+  if (a.sponsored) return { id: a.id };
+  const expected = decode(a.tx);
+  let signed = expected;
+  try {
+    if (a.signer === "test") {
+      expected.addSignature(expected.source, body.signature);
+    } else {
+      signed = decode(body.signed);
+      need(
+        signed.signatures.length && Buffer.from(expected.hash()).equals(Buffer.from(signed.hash())),
+        "Wallet transaction changed.",
+      );
+    }
+  } catch {
+    throw new InputError("Your wallet didn’t sign this payment. Review the amount and try again.");
+  }
+  a.sponsored = (await sponsorTransaction(signed)).toXDR();
+  persistSessions();
+  return { id: a.id };
 }
 api("post", "customers", (req) => {
   const customer = addCustomer(business(req), req.body);
@@ -343,7 +371,7 @@ api("post", "fund", async (req) => {
     id: uid(),
     signer: "PAYER",
     until: Math.floor(Date.now() / 1000) + 145,
-    tx: tx.toXDR(),
+    tx: (await sponsorTransaction(tx)).toXDR(),
     change: { kind: "Fund", amount: "250000000" },
   });
 });
@@ -367,12 +395,41 @@ api("post", "deposit", async (req) => {
   const b = business(req);
   return store(b, await preparePayment(b, req.body));
 });
+api("post", "deposit/authorize", (req) => authorizePayment(business(req), req.body));
+api("post", "checkout/:token/test-wallet", async (req) => {
+  const { s, inv } = checkout(req);
+  need(inv.status === "open", "This payment is closed.");
+  const key = req.body.publicKey;
+  need(typeof key === "string" && /^[A-Za-z0-9+/]{43}=$/.test(key), "Invalid Testnet public key.");
+  const address = StrKey.encodeEd25519PublicKey(Buffer.from(key, "base64"));
+  const wallets = (s.checkoutWallets ??= {});
+  for (const [id, wallet] of Object.entries(wallets)) if (wallet.expires <= Date.now()) delete wallets[id];
+  need(Object.keys(wallets).length < 250, "Test wallets are busy. Try again later.");
+  await activateTestWallet(address);
+  const walletId = uid();
+  wallets[walletId] = { token: inv.token, address, expires: Date.now() + 3600000 };
+  persistSessions();
+  return { walletId, address };
+});
 api("post", "checkout/:token/prepare", async (req) => {
-  const { b, inv } = checkout(req);
+  const { b, inv, s } = checkout(req);
   need(["external", "test"].includes(req.body.source), "Select a wallet.");
-  const a = await preparePayment(b, req.body, inv);
+  const input = { ...req.body };
+  if (input.source === "test") {
+    const wallet = s.checkoutWallets?.[input.walletId];
+    need(
+      wallet && wallet.token === inv.token && wallet.expires > Date.now(),
+      "This test wallet expired. Reload checkout to get a new one.",
+    );
+    input.address = wallet.address;
+  }
+  const a = await preparePayment(b, input, inv);
   if (a.preview?.shortfall) return { preview: a.preview };
   return { ...store(b, a), preview: a.preview, until: a.until };
+});
+api("post", "checkout/:token/authorize", (req) => {
+  const { b, inv } = checkout(req);
+  return authorizePayment(b, req.body, inv.token);
 });
 api("post", "checkout/:token/submit", (req) => {
   const { s, inv } = checkout(req);
@@ -381,9 +438,9 @@ api("post", "checkout/:token/submit", (req) => {
 async function sync(s: Workspace, token?: string) {
   const b = s.ledger;
   if (!b) return;
-  const pending = Object.values(b.pending).filter((a) => a.tx && (!token || a.token === token));
+  const pending = Object.values(b.pending).filter((a) => envelope(a) && (!token || a.token === token));
   for (const a of pending.slice(0, 8)) {
-    const got = await confirmed(decode(a.tx!));
+    const got = await confirmed(submission(envelope(a)!));
     if (got) finish(s, a, got);
     else if (a.until * 1000 < Date.now() - 60000) {
       delete b.pending[a.id];
@@ -414,13 +471,17 @@ api("get", "checkout/:token", async (req) => {
   return {
     name: s.businessName,
     quote: inv.quote,
-    amount: entry?.amount ?? fresh?.amount ?? inv.amount,
+    amount:
+      entry?.amount ??
+      (pending?.token === inv.token ? pending.change.amount : undefined) ??
+      fresh?.amount ??
+      inv.amount,
     note: inv.note,
     title: inv.reusable ? inv.customer : "Invoice",
     id: inv.id,
     due: inv.due,
     status: inv.status,
-    confirming: !!(pending?.tx && pending.token === inv.token && !entry),
+    confirming: !!(pending && envelope(pending) && pending.token === inv.token && !entry),
     hash: entry?.hash,
     paidAt: entry?.at,
     contract: b.contract,
@@ -446,7 +507,7 @@ api("get", "state", async (req, res) => {
     ...values,
     name: s.businessName,
     examplesInUse,
-    needsSync: Object.values(pending).some((a) => a.tx),
+    needsSync: Object.values(pending).some(envelope),
   };
 });
 api("get", "export.csv", (req, res) => {

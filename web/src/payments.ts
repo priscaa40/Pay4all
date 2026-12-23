@@ -29,6 +29,7 @@ export type Schedule = {
   closed: boolean;
 };
 export type Entry = {
+  scheduleLabel?: string;
   at: string;
   kind: string;
   hash: string;
@@ -56,8 +57,18 @@ export type State = {
 };
 export const post = (path: string, data: unknown = {}) =>
   api("/api/" + path, { method: "POST", body: JSON.stringify(data) });
-export const fmt = (n?: string | bigint) =>
-  (Number(n || 0) / 1e7).toLocaleString("en", { maximumFractionDigits: 7 }) + " XLM";
+// Keep the last stroop when a wallet holds more than Number.MAX_SAFE_INTEGER.
+export function xlmDigits(amount: bigint, exact = true): string {
+  if (amount < 0n) return "−" + xlmDigits(-amount, exact);
+  if (!exact && amount > 0n && amount < 100000n) return "<0.01";
+  const units = exact ? amount : (amount + 50000n) / 100000n;
+  const scale = exact ? 10000000n : 100n;
+  const whole = (units / scale).toLocaleString("en");
+  const decimals = String(units % scale).padStart(exact ? 7 : 2, "0");
+  const fraction = exact ? decimals.replace(/0+$/, "") : decimals;
+  return whole + (fraction ? "." + fraction : "");
+}
+export const fmt = (n?: string | bigint) => xlmDigits(BigInt(n || 0)) + " XLM";
 export const raw = (n: string) => {
   const digits = n.padStart(8, "0");
   const fraction = digits.slice(-7).replace(/0+$/, "");
@@ -102,6 +113,7 @@ export async function deposit(phase: (s: string) => void, amount: string, expect
   if (result.error || !result.signedTxXdr) throw Error("Your wallet didn’t sign the transaction.");
   await readTestnetWallet(ext, wallet.address);
   phase("Confirming on Stellar…");
-  const sent = await post("submit", { id, signed: result.signedTxXdr });
+  await post("deposit/authorize", { id, signed: result.signedTxXdr });
+  const sent = await post("submit", { id });
   return { ...sent, id };
 }
