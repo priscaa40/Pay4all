@@ -178,3 +178,26 @@
   .welcome-invoice .btn { width: 100%; }
   .merchant .workspace-search input { font-size: 16px; }
 }
+
+.pay-auth .alternative-device { display: block; margin: 5px auto 0; }
+.pay-auth [role="alert"] { color: #ffc8bf; font-size: 14px; }
+.title-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.merchant .wallet-trigger { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; }
+.wallet-dialog {
+  position: fixed; margin: auto; width: min(410px, calc(100% - 32px)); padding: 0;
+  color: white; background: #171a20f5; border: 1px solid var(--line); border-radius: 26px;
+  box-shadow: 0 25px 85px #0007; max-height: 90dvh; overflow: auto;
+}
+.wallet-dialog::backdrop { background: #0008; backdrop-filter: blur(9px); }
+.wallet-content { padding: clamp(20px, 4vw, 30px); display: grid; gap: 15px; }
+.wallet-content h2, .wallet-content p { margin: 0; }
+.wallet-content p, .wallet-content a, .wallet-content code { font-size: 14px; line-height: 1.55; color: var(--muted); }
+.wallet-content code { overflow-wrap: anywhere; color: white; }
+.wallet-content [role="alert"], .wallet-content [role="status"] { color: var(--warn); }
+.wallet-content a, .wallet-content button { text-align: center; justify-content: center; }
+.wallet-network { display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--ok); }
+.wallet-network i { background: currentColor; width: 7px; height: 7px; border-radius: 50%; }
+@media (max-width: 500px) {
+  .workspace-title .title-actions { gap: 8px; }
+  .workspace-title .title-actions .btn { padding: 10px 12px; font-size: 13px; }
+}

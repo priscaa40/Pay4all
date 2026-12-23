@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { api, openWorkspace } from "./api";
+import { useEffect, useRef, useState } from "react";
+import { api, openWorkspace, prepareSignIn } from "./api";
 import { IconFace, IconInvoice, IconLock, IconRepeat } from "./icons";
 import type { WorkspaceSession } from "./types";
 import "./welcome.css";
@@ -47,6 +47,10 @@ export function Welcome({ workspace, onOpen }: {
 }) {
   const [screen, setScreen] = useState<"home" | "register" | "signin">("home");
   const [name, setName] = useState("Palm Studio");
+  const mac = /Mac/.test(navigator.platform) && navigator.maxTouchPoints < 2;
+  const prepared = useRef<{ options: Awaited<ReturnType<typeof prepareSignIn>>; expires: number }>();
+  const [preparing, setPreparing] = useState(false);
+  const [retry, setRetry] = useState(false);
   const [live, setLive] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -56,7 +60,23 @@ export function Welcome({ workspace, onOpen }: {
       .catch(() => { if (active) setError("Pay4All is unavailable. Refresh to try again."); });
     return () => { active = false; };
   }, []);
+  async function warmSignIn() {
+    prepared.current = undefined;
+    setPreparing(true);
+    try {
+      const expires = Date.now() + 45_000;
+      prepared.current = { options: await prepareSignIn(), expires };
+    } catch {
+      // The submit button can request a fresh challenge if preloading failed.
+    } finally {
+      setPreparing(false);
+    }
+  }
   function change(next: typeof screen) {
+    if (busy || preparing) return;
+    setRetry(false);
+    prepared.current = undefined;
+    if (next === "signin") void warmSignIn();
     setError("");
     setScreen(next);
     window.scrollTo(0, 0);
@@ -64,16 +84,21 @@ export function Welcome({ workspace, onOpen }: {
   const start = () => workspace ? onOpen(workspace) : change(live ? "signin" : "register");
   const register = screen === "register";
   const cta = workspace ? "Open dashboard" : live ? "Sign in with a passkey" : "Get started with Face ID";
-  async function submit(e: React.FormEvent) {
+  async function submit(e: React.FormEvent, phone = false) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || preparing) return;
     if (register && !name.trim()) return setError("Enter your business name.");
     setBusy(true);
     setError("");
     try {
-      onOpen(await openWorkspace(register ? name.trim() : undefined));
+      const cached = prepared.current;
+      prepared.current = undefined;
+      const options = cached && cached.expires > Date.now() ? cached.options : undefined;
+      onOpen(await openWorkspace(register ? name.trim() : undefined, { options, phone }));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Sign-in failed. Please try again.");
+      setRetry(true);
+      if (!register) void warmSignIn();
     } finally {
       setBusy(false);
     }
@@ -81,13 +106,13 @@ export function Welcome({ workspace, onOpen }: {
   return <div className="welcome">
     <div className="ambient"/>
     <header className="pay-header">
-      <button disabled={busy} onClick={() => change("home")} aria-label="Pay4All homepage"><Wordmark/></button>
+      <button disabled={busy || preparing} onClick={() => change("home")} aria-label="Pay4All homepage"><Wordmark/></button>
       {screen === "home" ? <>
         <nav aria-label="Product"><a href="#how">How it works</a><a href="#splits">Splits &amp; payouts</a><a href="#security">Security</a></nav>
         <button className="pay-access" onClick={() => workspace ? onOpen(workspace) : change("signin")}>
           <IconFace/>{workspace ? "Dashboard" : "Sign in"}
         </button>
-      </> : <button disabled={busy} onClick={() => change("home")}>← Back</button>}
+      </> : <button disabled={busy || preparing} onClick={() => change("home")}>← Back</button>}
     </header>
     {screen === "home" ? <main>
       <section className="pay-intro">
@@ -136,19 +161,24 @@ export function Welcome({ workspace, onOpen }: {
         <small>{register ? "Test mode" : "Passkey sign-in"}</small>
         <div className="pay-face"><IconFace size={46}/></div>
         <h1>{register ? "Create your workspace" : "Welcome back"}</h1>
-        <p>{register ? "Confirm your business name, then use Face ID to create a passkey on your device." : "Use Face ID, your fingerprint or your device PIN to open your workspace."}</p>
+        <p>{register
+          ? "Confirm your business name, then save a passkey to open your workspace."
+          : mac ? "Choose your saved Pay4All passkey. Use Touch ID or your Mac password if prompted."
+            : "Choose your saved Pay4All passkey and unlock it on your device."}</p>
         {register && <>
           <label>Business name<input value={name} onChange={e => setName(e.target.value)} maxLength={80} autoComplete="organization" required disabled={busy}/></label>
           <small>This name appears on invoices. You can change it later.</small>
           <details><summary>3 test wallets ready</summary><div className="pay-strip"><i/><i/><i/></div>
             {["Business", "Tax", "Partner"].map((n,i) => <div className="pay-line" key={n}>{n}<b>{[70,20,10][i]}%</b></div>)}
-            <small>Adjust these shares in Settings.</small>
           </details>
         </>}
         {error && <p role="alert">{error}</p>}
-        <button className="pay-primary" disabled={busy} type="submit"><IconFace/>{busy ? "Waiting for your device…" : register ? "Create passkey" : "Sign in with a passkey"}</button>
-        {register && <small>You can also use a fingerprint or your device PIN.</small>}
-        {live === false && <button className="pay-link" type="button" disabled={busy} onClick={() => change(register ? "signin" : "register")}>{register ? "Already have a workspace? Sign in" : "Create a new workspace"}</button>}
+        <button className="pay-primary" disabled={busy || preparing} type="submit"><IconFace/>{busy ? "Waiting for your device…" : preparing ? "Getting ready…" : register ? "Create passkey" : "Sign in with a passkey"}</button>
+        {register && <small>{mac ? "Use Touch ID, a password manager or a nearby phone." : "Use Face ID, your fingerprint or your device PIN."}</small>}
+        {!register && (mac || retry) && <button className="pay-link alternative-device" type="button" disabled={busy || preparing}
+          onClick={e => submit(e, true)}>Use a passkey from another device</button>}
+        {!register && retry && <small>Use a passkey created for {window.location.hostname}.</small>}
+        {live === false && <button className="pay-link" type="button" disabled={busy || preparing} onClick={() => change(register ? "signin" : "register")}>{register ? "Already have a workspace? Sign in" : "Create a new workspace"}</button>}
       </form>
     </main>}
   </div>;

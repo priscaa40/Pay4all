@@ -1,4 +1,4 @@
-import { startAuthentication, startRegistration } from "@simplewebauthn/browser";
+import { startAuthentication, startRegistration, type PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 import { clearWorkspace, loadProof, loadWorkspace, saveProof } from "./session";
 import type { RecurringPayout, WorkspaceSession } from "./types";
 
@@ -47,11 +47,21 @@ type PasskeyAction =
   | { action: "signin" | "freeze" }
   | { action: "payout"; payout: Pick<RecurringPayout, "id" | "amount" | "recipient"> };
 
-export async function useDevicePasskey(input: PasskeyAction) {
+export async function prepareSignIn(): Promise<PublicKeyCredentialRequestOptionsJSON> {
+  return api("/api/passkey/options", { method: "POST", body: JSON.stringify({ action: "signin" }) });
+}
+
+type SignInOptions = { options?: PublicKeyCredentialRequestOptionsJSON; phone?: boolean };
+
+export async function useDevicePasskey(input: PasskeyAction, prepared?: SignInOptions) {
   if (!window.isSecureContext || !window.PublicKeyCredential || !navigator.credentials) {
     throw new Error("Open Pay4All over HTTPS in a browser that supports passkeys.");
   }
-  const optionsJSON = await api("/api/passkey/options", { method: "POST", body: JSON.stringify(input) });
+  // On sign-in, let the click open the browser's passkey picker immediately.
+  const optionsJSON = prepared?.options ?? await api("/api/passkey/options", {
+    method: "POST", body: JSON.stringify(input),
+  });
+  if (prepared?.phone) optionsJSON.hints = ["hybrid"];
   let response;
   try {
     response = input.action === "register"
@@ -60,8 +70,16 @@ export async function useDevicePasskey(input: PasskeyAction) {
   } catch (error) {
     const name = error instanceof Error ? error.name : "";
     if (name === "AbortError" || name === "NotAllowedError") {
-      throw new Error("Verification was cancelled or timed out. Try again when you’re ready.");
+      if (input.action === "signin") {
+        throw new Error("No passkey was selected. Choose the device or password manager where you saved it. New here? Create a workspace first.");
+      }
+      if (input.action === "register") {
+        throw new Error("Your passkey wasn’t saved. Try again and choose where to save it, or select another device.");
+      }
+      throw new Error("The action wasn’t approved. Use the passkey for this workspace to try again.");
     }
+    if (name === "InvalidStateError") throw new Error("This passkey is already saved. Try signing in instead.");
+    if (name === "SecurityError") throw new Error("Open Pay4All directly in your browser to use a passkey.");
     throw new Error("Couldn’t use that passkey. Try again or choose another device in the passkey prompt.");
   }
   const result = await api("/api/passkey/finish", { method: "POST", body: JSON.stringify({ response }) });
@@ -69,8 +87,8 @@ export async function useDevicePasskey(input: PasskeyAction) {
   return result;
 }
 
-export async function openWorkspace(name?: string): Promise<WorkspaceSession> {
-  const result = await useDevicePasskey(name ? { action: "register", name } : { action: "signin" });
+export async function openWorkspace(name?: string, prepared?: SignInOptions): Promise<WorkspaceSession> {
+  const result = await useDevicePasskey(name ? { action: "register", name } : { action: "signin" }, prepared);
   const businessName = result.businessName || "Pay4All";
   return {
     id: result.credentialIdHex, credentialIdHex: result.credentialIdHex,

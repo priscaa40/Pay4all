@@ -3,7 +3,7 @@ import express from "express";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { Keypair, Networks, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import {
   ONE_USD_14,
   XLM_SAC_ID,
@@ -38,6 +38,7 @@ import {
   lookupLiveCheckout,
   normalizeSessionId,
   checkoutPayload,
+  sandboxBusinessWallet,
   sandboxCancelRecurring,
   sandboxCreateInvoice,
   sandboxCreateLink,
@@ -705,6 +706,33 @@ app.get("/api/state", async (req, res) => {
   } catch (err: any) {
     console.error("/api/state error:", err);
     res.status(500).json({ error: "Could not load Pay4All right now. Please try again." });
+  }
+});
+
+app.post("/api/wallet", (req, res) => {
+  if (!rateLimitWrites(req, res)) return;
+  if (writeEnabled) {
+    res.status(403).json({ error: "This wallet connection is for test workspaces only." });
+    return;
+  }
+  const id = requireSessionId(req, res);
+  if (!id) return;
+  const { action, address, networkPassphrase } = req.body || {};
+  if (action !== "connect" && action !== "disconnect") {
+    res.status(400).json({ error: "Choose a wallet action." });
+    return;
+  }
+  if (action === "connect" && (networkPassphrase !== Networks.TESTNET ||
+      typeof address !== "string" || address !== address.trim() || !isStellarAddress(address))) {
+    res.status(400).json({ error: "Select a valid account on Stellar Testnet." });
+    return;
+  }
+  try {
+    const session = getSandboxSession(id);
+    const wallets = sandboxBusinessWallet(session, action === "connect" ? address : null);
+    res.json({ wallets, linkedWallet: session.externalWallet?.address });
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : "Could not update the wallet." });
   }
 });
 

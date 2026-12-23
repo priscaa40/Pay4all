@@ -146,6 +146,7 @@ export type LiveState = {
   liveOnline: boolean;
   liveError?: string;
   practiceWallets?: Record<string, string>;
+  linkedWallet?: string;
   businessName?: string;
   setupComplete?: boolean;
   activity?: ActivityItem[];
@@ -175,6 +176,7 @@ export type WalletBooks = {
 };
 
 export type SandboxSession = {
+  externalWallet?: { address: string; previous: string };
   invoices: SandboxInvoice[];
   splitRules: SplitRule[] | null;
   wallets: WorkspaceWallets | null;
@@ -499,6 +501,7 @@ export function applySandbox(live: LiveState, session: SandboxSession): LiveStat
     writeEnabled: false,
     businessName: session.businessName,
     setupComplete: session.setupComplete,
+    linkedWallet: session.externalWallet?.address,
     practiceWallets: {
       mainWallet: live.accounts.mainWallet || "",
       taxWallet: live.accounts.taxWallet || "",
@@ -617,6 +620,36 @@ export function rulesFromShares(
   ];
 }
 
+// This selects the Business recipient for future test payments. The wallet
+// never replaces the passkey as the workspace owner or authorizes a transfer.
+export function sandboxBusinessWallet(session: SandboxSession, address: string | null) {
+  if (session.frozen) throw new Error("Unfreeze the workspace before changing wallets.");
+  if (!session.wallets || !session.splitRules?.some(rule => rule.label === "MAIN")) {
+    throw new Error("Finish setting up your workspace first.");
+  }
+  const main = address ?? session.externalWallet?.previous;
+  if (!main || !isStellarAddress(main)) throw new Error("Choose a valid Stellar account.");
+  const wallets = { ...session.wallets, main };
+  assertUniqueWallets(wallets);
+  // Preserve the original recipients on invoices that predate saved rule snapshots.
+  for (const invoice of session.invoices) {
+    if (!invoice.splitRules && !invoice.paid && invoice.status !== "voided") {
+      invoice.splitRules = session.splitRules.map(rule => ({ ...rule }));
+    }
+  }
+  if (address) {
+    session.externalWallet = { address, previous: session.externalWallet?.previous ?? session.wallets.main };
+  } else {
+    delete session.externalWallet;
+  }
+  session.wallets = wallets;
+  session.splitRules = session.splitRules.map(rule => rule.label === "MAIN" ? { ...rule, recipient: main } : rule);
+  logActivity(session, address ? "Testnet wallet linked" : "Wallet disconnected",
+    address ? "New invoices use this address for the Business share." : "Your previous Business address was restored.", "ok");
+  persistNow();
+  return wallets;
+}
+
 export function sandboxSaveWorkspace(
   live: LiveState,
   session: SandboxSession,
@@ -628,6 +661,7 @@ export function sandboxSaveWorkspace(
   assertUniqueWallets(input.wallets);
   parseShareBps(input.rules);
   session.businessName = name.slice(0, 80);
+  if (session.externalWallet?.address !== input.wallets.main) delete session.externalWallet;
   session.wallets = { ...input.wallets };
   session.splitRules = input.rules.map((rule) => ({
     label: rule.label,
@@ -690,7 +724,7 @@ export function sandboxCreateInvoice(
     ? buildMuxedContractAddress(live.routerId, BigInt(id)).strkey
     : `W${id}`;
   const checkoutToken = randomBytes(16).toString("hex");
-  let splitRules: SplitRule[] | undefined;
+  let splitRules = currentSplits(live, session).map(rule => ({ ...rule }));
   if (input.splitOverride) {
     const shares = parseSharePercents(input.splitOverride);
     if (!session.wallets) throw new Error("Save workspace wallets before customizing a split.");
@@ -920,6 +954,7 @@ export function sandboxSetSplits(live: LiveState, session: SandboxSession, rules
       partner: session.splitRules.find((r) => r.label === "PARTNER")?.recipient || session.wallets.partner,
     };
     assertUniqueWallets(session.wallets);
+    if (session.externalWallet?.address !== session.wallets.main) delete session.externalWallet;
   }
   logActivity(session, "Split rules updated", "Payment shares were saved.", "ok");
   persistNow();

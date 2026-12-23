@@ -1,3 +1,4 @@
+import { Keypair, Networks } from "@stellar/stellar-sdk";
 import { testPasskey } from "./test/passkey.js";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -267,6 +268,49 @@ test("passkeys recover isolated workspaces and authorize one reviewed payout", a
     await key("payout", returned.cookie, schedule);
     assert.equal((await post(path + "/execute")).res.status, 200);
     assert.equal((await post(path + "/execute")).res.status, 401);
+  } finally {
+    stopServer(child);
+  }
+});
+
+test("a Testnet wallet replaces only the Business recipient, persists and restores safely", async () => {
+  const port = 3479;
+  const session = "wallet-api";
+  const child = startServer(port);
+  try {
+    await waitForHealth(port);
+    const key = testPasskey(port);
+    const post = (path: string, body: object) => api(port, "/api/" + path, session, {
+      method: "POST", body: JSON.stringify(body),
+    });
+    const read = async () => (await api(port, "/api/state", session)).data;
+    const connect = (address: string, networkPassphrase = Networks.TESTNET) =>
+      post("wallet", { action: "connect", address, networkPassphrase });
+    const account = Keypair.random().publicKey();
+    assert.equal((await connect(account)).res.status, 401);
+    cookieJars.set(session, (await key("register")).cookie);
+    const original = await read();
+    assert.equal((await connect(account, Networks.PUBLIC)).res.status, 400);
+    assert.equal((await connect("invalid")).res.status, 400);
+    assert.equal((await connect(original.accounts.taxWallet)).res.status, 400);
+    assert.deepEqual((await read()).accounts, original.accounts);
+    await post("invoices", { customer: "Before", localAmount: 10, currency: "USD" });
+    assert.equal((await connect(account)).res.status, 200);
+    const after = await read();
+    assert.equal(after.linkedWallet, account);
+    assert.deepEqual(after.accounts, { ...original.accounts, mainWallet: account });
+    assert.deepEqual(after.splitRules, original.splitRules.map((r: { label: string }) =>
+      r.label === "MAIN" ? { ...r, recipient: account } : r));
+    await post("invoices", { customer: "After", localAmount: 10, currency: "USD" });
+    await post("session/reset", {});
+    cookieJars.set(session, (await key("signin")).cookie);
+    assert.equal((await read()).linkedWallet, account);
+    assert.equal((await post("wallet", { action: "disconnect" })).res.status, 200);
+    const restored = await read();
+    assert.equal(restored.linkedWallet, undefined);
+    assert.deepEqual(restored.accounts, original.accounts);
+    assert.equal(restored.invoices[0].splitRules[0].recipient, original.accounts.mainWallet);
+    assert.equal(restored.invoices[1].splitRules[0].recipient, account);
   } finally {
     stopServer(child);
   }
