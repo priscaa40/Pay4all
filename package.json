@@ -1,11 +1,11 @@
 {
-  "name": "pay4all",
+  "name": "payllar",
   "version": "0.1.0",
   "private": true,
-  "description": "Pay4All — invoices, automatic payment splits, price safety checks, recurring payouts, and emergency freeze on Stellar Testnet",
+  "description": "Payllar — invoices, automatic payment splits, price safety checks, recurring payouts, and emergency freeze on Stellar Testnet",
   "repository": {
     "type": "git",
-    "url": "https://github.com/priscaa40/Pay4all.git"
+    "url": "https://github.com/priscaa40/Payllar.git"
   },
   "type": "module",
   "engines": {
@@ -14,21 +14,28 @@
   "scripts": {
     "contracts:test": "cargo test",
     "contracts:build": "stellar contract build",
-    "deploy:testnet": "tsx scripts/deploy-testnet.ts",
+    "contracts:business": "stellar contract build --package payllar-business",
+    "prepare:business": "tsx scripts/prepare-business.ts",
+    "check:business": "tsx scripts/check-business.ts",
+    "check:recovery": "tsx scripts/check-recovery.ts",
     "verify:testnet": "tsx scripts/verify-testnet.ts",
     "server": "tsx server/index.ts",
     "web:dev": "npm --prefix web run dev",
     "web:build": "npm --prefix web run build",
-    "build": "npm install --prefix web && npm --prefix web run build && tsc -p tsconfig.server.json && mkdir -p server-dist/cursor && cp cursor/*.js server-dist/cursor/",
-    "test": "tsx --test server/*.test.ts",
+    "build": "npm ci --prefix web && npm run web:build && npm run server:build",
+    "test": "tsx --test server/*.test.ts web/test/*.test.ts",
     "start": "node server-dist/server/index.js",
-    "demo": "concurrently -n API,WEB -c cyan,green \"npm run server\" \"npm run web:dev\""
+    "dev": "concurrently -n API,WEB -c cyan,green \"npm run server\" \"npm run web:dev\"",
+    "server:build": "tsc -p tsconfig.server.json"
   },
   "dependencies": {
+    "@google-cloud/firestore": "^9.4.1",
     "@noble/post-quantum": "^0.8.0",
+    "@simplewebauthn/server": "^13.3.3",
     "@stellar/stellar-sdk": "^17.5.0",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "google-auth-library": "^11.4.1",
     "typescript": "^5.7.3"
   },
   "devDependencies": {
@@ -37,5 +44,10 @@
     "concurrently": "^9.1.2",
     "tsx": "^4.19.3",
     "typescript": "^5.7.3"
+  },
+  "overrides": {
+    "@stellar/stellar-sdk": {
+      "axios": "1.21.0"
+    }
   }
 }

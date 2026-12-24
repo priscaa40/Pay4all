@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: pay4all
+    name: payllar
     runtime: node
     plan: free
     buildCommand: npm install && npm run build

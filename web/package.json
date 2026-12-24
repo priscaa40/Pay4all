@@ -1,5 +1,5 @@
 {
-  "name": "pay4all-web",
+  "name": "payllar-web",
   "private": true,
   "version": "0.1.0",
   "type": "module",
@@ -9,6 +9,9 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@noble/post-quantum": "^0.8.0",
+    "@simplewebauthn/browser": "^13.3.0",
+    "@stellar/varial-sdk": "^7.0.0",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
@@ -20,5 +23,10 @@
     "@vitejs/plugin-react": "^4.3.4",
     "typescript": "^5.7.3",
     "vite": "^6.0.7"
+  },
+  "overrides": {
+    "@stellar/varial-sdk": {
+      "semver": "7.8.6"
+    }
   }
 }

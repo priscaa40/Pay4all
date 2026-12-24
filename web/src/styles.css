@@ -46,14 +46,13 @@ option { background: #141b24; color: #ffffff; }
   position: fixed;
   inset: 0;
   z-index: -1;
-  background: #11151b url("/pay4all-bg-pure-glass.jpg") center / cover no-repeat;
-  background-attachment: fixed;
+  background: linear-gradient(rgb(0 0 0 / 76%), rgb(0 0 0 / 76%)), url("/payllar-clear-glass.webp") center / cover no-repeat;
 }
 
 .glass {
   position: relative;
   color: var(--ink);
-  background: linear-gradient(155deg, rgba(18, 24, 34, 0.82), rgba(10, 14, 21, 0.88));
+  background: rgba(255, 255, 255, 0.025);
   border: 1px solid rgba(255, 255, 255, 0.22);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.14),
@@ -74,7 +73,7 @@ option { background: #141b24; color: #ffffff; }
   display: flex;
   flex-direction: column;
   gap: 18px;
-  background: rgba(10, 14, 21, 0.9);
+  background: rgba(255, 255, 255, 0.035);
   backdrop-filter: blur(28px);
   -webkit-backdrop-filter: blur(28px);
   border-right: 1px solid rgba(255, 255, 255, 0.16);
@@ -224,7 +223,7 @@ h3 { font-size: 18px; }
 .lede { margin: 0; line-height: 1.6; max-width: 62ch; color: rgba(255, 255, 255, 0.82); }
 
 .inset, .row-card, .feature-card, .kpi-card, .settings-group, .preview-card {
-  background: rgba(8, 12, 18, 0.72);
+  background: rgba(255, 255, 255, 0.035);
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   border-radius: 18px;
@@ -309,7 +308,7 @@ label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color:
   color: #fca5a5;
   border-color: rgba(248, 113, 113, 0.35);
 }
-.btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.btn:disabled, .account-menu button:disabled { opacity: 0.55; cursor: not-allowed; }
 .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .toast {

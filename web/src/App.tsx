@@ -1,2235 +1,1037 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { shareTotal, sharesAreValid, stellarAddressError } from "./address";
-import { api, createDevicePasskey, downloadCsv, PasskeyError, platformPasskeyAvailable, verifyPasskey } from "./api";
-import { IconFace, IconHome, IconInvoice, IconRepeat, IconSearch, IconSettings, IconShield } from "./icons";
-import { fmtLocal, fmtXlm, invoiceMoney, price14ToUsd, xlmNumber } from "./money";
+import { CurrencyProvider, CurrencyPicker, Equivalent } from "./Currency";
+import { InvoiceEditor, CustomerForm } from "./InvoiceEditor";
+import { ReserveDetail, ReserveEditor, Reserves, reserveEntries } from "./Reserves";
+import { Money } from "./Money";
+import { Address, Busy, Copy, Hash } from "./Controls";
+import { useEffect, useRef, useState } from "react";
+import { api, downloadCsv } from "./api";
+import { clearWorkspace, loadWorkspace, saveWorkspace } from "./session";
+import { parsePath } from "./routes";
+import { Welcome, Wordmark } from "./Welcome";
+import { IconHome, IconInvoice, IconCustomers, IconWallet, IconActivity, IconRepeat } from "./icons";
+import { Checkout } from "./Checkout";
+import { Distribution, Splits } from "./Splits";
 import { QrCode } from "./QrCode";
-import { currentPath, navigate, parsePath, payPath, viewPath } from "./routes";
 import {
-  clearWorkspace,
-  createWorkspace,
-  loadSavedWorkspace,
-  loadWorkspace,
-  saveWorkspace,
-  startFreshApiSession,
-} from "./session";
-import type {
-  AppState,
-  CheckoutView,
-  Currency,
-  Invoice,
-  PaymentLink,
-  RecurringPayout,
-  ViewId,
-  WorkspaceSession,
-} from "./types";
-
-const NAV: { id: ViewId; label: string; icon: React.ReactNode }[] = [
-  { id: "home", label: "Home", icon: <IconHome /> },
-  { id: "invoices", label: "Invoices", icon: <IconInvoice /> },
-  { id: "payouts", label: "Payouts", icon: <IconRepeat /> },
-  { id: "safety", label: "Safety", icon: <IconShield /> },
-  { id: "settings", label: "Settings", icon: <IconSettings /> },
-];
-
-const PRESETS = [
-  { id: "solo", label: "Solo Freelancer", main: 75, tax: 20, partner: 5, partnerLabel: "Savings" },
-  { id: "agency", label: "Agency + Partner", main: 70, tax: 20, partner: 10, partnerLabel: "Partner" },
-  { id: "creator", label: "Creator + Reserve", main: 80, tax: 15, partner: 5, partnerLabel: "Reserve" },
-];
-
-const PRACTICE_BADGE = "Practice mode — test money";
-const PAGE_TITLES: Record<ViewId, string> = {
-  home: "Home",
-  invoices: "Invoices",
-  payouts: "Payouts",
-  safety: "Safety",
-  settings: "Settings",
+  approve,
+  sourceFor,
+  post,
+  deposit,
+  fmt,
+  raw,
+  explorer,
+  short,
+  reason,
+  type State,
+  type Inv,
+  type Schedule,
+  type Entry,
+  type Customer,
+} from "./payments";
+import type { WorkspaceSession } from "./types";
+import { Overview, RecentActivity } from "./Overview";
+import "./live.css";
+import "./overview.css";
+const views = [
+  ["home", "Overview", IconHome],
+  ["payments", "Payments", IconInvoice],
+  ["customers", "Customers", IconCustomers],
+  ["transfers", "Transfers", IconRepeat],
+  ["reserves", "Reserves", IconWallet],
+  ["activity", "Activity", IconActivity],
+] as const;
+const labels: Record<string, string> = {
+  Payment: "Customer payment",
+  Split: "Split updated",
+  Issue: "Invoice created",
+  Save: "Added to reserve",
+  Deposit: "Added to reserve",
+  TopUp: "Funds added",
+  Skipped: "Payment skipped",
+  Send: "Sent",
+  Transfer: "Sent",
+  Withdraw: "Withdrawn from reserve",
+  Run: "Scheduled payment sent",
+  Schedule: "Scheduled",
+  Cancel: "Cancelled",
+  Resume: "Resumed",
+  Pause: "Paused",
+  Void: "Voided",
+  Freeze: "Frozen",
+  Unfreeze: "Unfrozen",
+  Limit: "Limit updated",
+  Backup: "Recovery enabled",
+  Created: "Workspace created",
+  Fund: "Test funds added",
+  Recover: "Recovered",
 };
-
-const short = (s?: string) => (s && s.length > 14 ? `${s.slice(0, 6)}…${s.slice(-6)}` : s || "");
-
-function sharePct(bps?: number, fallback = 0) {
-  return ((bps ?? fallback) / 100).toLocaleString(undefined, { maximumFractionDigits: 2 });
-}
-
-function cadenceLabel(row: RecurringPayout) {
-  if (row.cadence === "weekly") return "Weekly";
-  if (row.cadence === "monthly") return "Monthly";
-  if (row.cadence === "daily") return "Daily";
-  const secs = Number(row.interval_secs || 0);
-  if (secs >= 2_000_000) return "Monthly";
-  if (secs >= 400_000) return "Weekly";
-  return "Daily";
-}
-
-function dueLabel(invoice: Invoice) {
-  if (invoice.status === "voided") return "Cancelled";
-  if (invoice.status === "refunded") return "Refunded";
-  if (invoice.paid) return "Paid";
-  if (!invoice.dueAt) return "Waiting for customer";
-  const due = new Date(invoice.dueAt).getTime();
-  const now = Date.now();
-  if (due < now) return "Overdue";
-  if (due - now <= 48 * 60 * 60 * 1000) return "Due soon";
-  return `Due ${new Date(invoice.dueAt).toLocaleDateString()}`;
-}
-
-function checkoutUrl(token?: string) {
-  return token ? `${window.location.origin}${payPath(token)}` : "";
-}
-
-function BrandMark({ compact = false }: { compact?: boolean }) {
+const sum = (items: Entry[]) => items.reduce((a, x) => a + BigInt(x.amount || 0), 0n);
+function Activity({ items, invoices = [] }: { items: Entry[]; invoices?: Inv[] }) {
+  const links = new Set(invoices.filter((i) => i.reusable).map((i) => i.id));
+  function label(entry: Entry) {
+    if (entry.invoice && links.has(entry.invoice)) {
+      if (entry.kind === "Issue") return "Payment link created";
+      if (entry.kind === "Void") return "Payment link closed";
+    }
+    return labels[entry.kind] || entry.kind;
+  }
   return (
-    <>
-      <img className="brand-icon" src="/pay4all-icon.png" alt="" width={compact ? 28 : 32} height={compact ? 28 : 32} />
-      <strong>Pay4All</strong>
-    </>
-  );
-}
-
-function ShareTotal({ main, tax, partner }: { main: string; tax: string; partner: string }) {
-  const total = shareTotal(main, tax, partner);
-  if (total == null) return <p className="share-total warn">Total: — must equal 100%</p>;
-  if (total === 100) return <p className="share-total ok">Total: 100%</p>;
-  return <p className="share-total warn">Total: {total}% — must equal 100%</p>;
-}
-
-type ToastState = {
-  kind: "ok" | "err" | "warn";
-  text: string;
-  copyKey?: string;
-  safetyLink?: boolean;
-};
-
-export default function App() {
-  const [path, setPath] = useState(() => currentPath());
-
-  useEffect(() => {
-    const onPop = () => setPath(currentPath());
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
-
-  const route = parsePath(path);
-  if (route.name === "pay") return <CustomerCheckout token={route.token} />;
-  return <MerchantApp path={path} />;
-}
-
-function CustomerCheckout({ token }: { token: string }) {
-  const [data, setData] = useState<CheckoutView | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [connected, setConnected] = useState(false);
-  const [toppingUp, setToppingUp] = useState(false);
-
-  const load = async () => {
-    try {
-      const next = await api(`/api/checkout/${token}`);
-      setData(next);
-      setError(null);
-    } catch (err: any) {
-      setError(err.message || "This checkout link is no longer available.");
-    }
-  };
-
-  useEffect(() => {
-    load();
-  }, [token]);
-
-  const pay = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const result = await api(`/api/checkout/${token}/pay`, { method: "POST" });
-      setData(result.checkout);
-    } catch (err: any) {
-      setError(err.message || "Payment could not be completed.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const topUp = async () => {
-    setToppingUp(true);
-    setError(null);
-    try {
-      const result = await api(`/api/checkout/${token}/topup`, { method: "POST" });
-      setData(result.checkout);
-    } catch (err: any) {
-      setError(err.message || "Could not top up the test wallet.");
-    } finally {
-      setToppingUp(false);
-    }
-  };
-
-  const money = data ? invoiceMoney(data.invoice, data.xlmUsd || price14ToUsd()) : null;
-  const blocked = Boolean(data?.voided || data?.refunded || data?.protectionPaused || data?.paid);
-  const url = `${window.location.origin}${payPath(token)}`;
-  const needsWallet = Boolean(data?.practiceMode && !connected && !blocked);
-  const shortBalance =
-    Boolean(data?.practiceMode && data.customerBalance && data.amount) &&
-    xlmNumber(data?.customerBalance) < xlmNumber(data?.amount);
-  const payDisabled = busy || blocked || needsWallet;
-
-  return (
-    <div className="stage public checkout-stage">
-      <div className="ambient" />
-      <header className="landing-bar glass">
-        <div className="brand-button">
-          <BrandMark />
+    <div className="activity">
+      {items.length === 0 && <p>Transactions will appear here.</p>}
+      {items.map((x) => (
+        <div className="line activity-row" key={x.hash}>
+          <span>
+            {label(x)}
+            <small>
+              {new Date(x.at).toLocaleDateString()}{" "}
+              {x.kind === "Withdraw" ? "· To receiving address" : x.target ? "· " + short(x.target) : ""}
+            </small>
+          </span>
+          <b>
+            {x.amount && fmt(x.amount)}
+            {x.amount && x.kind !== "Skipped" && <Equivalent amount={x.amount} />}
+          </b>
+          <a className="tx-link" href={explorer(x.hash)} target="_blank" rel="noreferrer" title={x.hash}>
+            {short(x.hash)} ↗
+          </a>
         </div>
-        <span className="chip">Customer checkout</span>
-      </header>
-      <main className="checkout-wrap">
-        <section className="glass checkout-card print-area">
-          {!data && !error && <p className="lede">Opening this payment request…</p>}
-          {error && (
-            <div className="error-banner">
-              <p>{error}</p>
-              {shortBalance && (
-                <button className="btn primary" type="button" disabled={toppingUp} onClick={topUp}>
-                  {toppingUp ? "Topping up…" : "Top up test wallet"}
-                </button>
-              )}
-            </div>
-          )}
-          {data && !data.receipt && (
-            <>
-              <p className="eyebrow">Pay {data.businessName}</p>
-              <h1>
-                {money?.localLabel} · {money?.xlmLabel}
-              </h1>
-              <p className="lede">
-                Invoice #{data.invoice.id}
-                {data.invoice.memo_note && data.invoice.memo_note !== "Invoice" ? ` · ${data.invoice.memo_note}` : ""}. You
-                pay the exact total in XLM on Stellar. Network fee is covered.
-              </p>
-              <QrCode value={url} label="Invoice QR code" />
-              <div className="inset pay-summary">
-                <span>Amount due</span>
-                <strong>{money?.localLabel}</strong>
-                <em>
-                  {money?.xlmLabel}
-                  {data.xlmUsd ? ` · live rate about $${data.xlmUsd.toFixed(3)} per XLM` : ""}
-                </em>
-              </div>
-              {data.message && <div className="inline-error">{data.message}</div>}
-              {shortBalance && connected && (
-                <div className="error-banner">
-                  <p>
-                    Test Customer Wallet has {fmtXlm(data.customerBalance)}, but this invoice needs {fmtXlm(data.amount)}.
-                  </p>
-                  <button className="btn primary" type="button" disabled={toppingUp} onClick={topUp}>
-                    {toppingUp ? "Topping up…" : "Top up test wallet"}
-                  </button>
-                </div>
-              )}
-              {data.practiceMode && !connected && !blocked && (
-                <button className="btn primary" type="button" onClick={() => setConnected(true)}>
-                  Connect Wallet
-                </button>
-              )}
-              {connected && data.practiceMode && (
-                <p className="lede">Test Customer Wallet connected · {fmtXlm(data.customerBalance)} available.</p>
-              )}
-              <button className="btn primary" type="button" disabled={payDisabled} onClick={pay}>
-                {busy ? "Paying…" : "Approve & Pay"}
-              </button>
-              {needsWallet && <p className="hint">Connect a wallet to pay</p>}
-            </>
-          )}
-          {data?.receipt && (
-            <>
-              <p className="eyebrow">Receipt</p>
-              <h1>You paid {data.businessName}</h1>
-              <p className="lede">
-                {money?.localLabel} · {money?.xlmLabel}
-                {data.receipt.paidAt ? ` · ${new Date(data.receipt.paidAt).toLocaleString()}` : ""}
-              </p>
-              <p className="lede">Invoice #{data.receipt.invoiceId}</p>
-              <button className="btn primary no-print" type="button" onClick={() => window.print()}>
-                Print / Save Receipt
-              </button>
-            </>
-          )}
-        </section>
-      </main>
+      ))}
     </div>
   );
 }
+export default function App() {
+  const route = parsePath(location.pathname);
+  if (route.name === "pay")
+    return (
+      <CurrencyProvider>
+        <Checkout token={route.token} />
+      </CurrencyProvider>
+    );
+  return <Dashboard />;
+}
+function Dashboard() {
+  const route = parsePath(location.pathname);
+  const [workspace, open] = useState<WorkspaceSession | null>(loadWorkspace);
+  const [view, select] = useState<string>(
+    route.name === "app" ? route.view : route.name === "setup" ? "home" : "landing",
+  );
+  const [data, set] = useState<State>();
+  const requestNumber = useRef(0);
+  const [busy, phase] = useState("");
+  const [error, fail] = useState("");
 
-function MerchantApp({ path }: { path: string }) {
-  const route = parsePath(path);
-  const [workspace, setWorkspace] = useState<WorkspaceSession | null>(() => loadWorkspace());
-  const [authMode, setAuthMode] = useState<"signup" | "signin">("signup");
-  const [showAuth, setShowAuth] = useState(false);
-  const [pendingPath, setPendingPath] = useState<string | null>(null);
-  const [displayName, setDisplayName] = useState("");
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [passkeyFailed, setPasskeyFailed] = useState(false);
-  const [canUsePasskey, setCanUsePasskey] = useState<boolean | null>(null);
-  const [state, setState] = useState<AppState | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [sessionExpired, setSessionExpired] = useState(false);
-  const [query, setQuery] = useState("");
-  const [busy, setBusy] = useState<string | null>(null);
-  const [toast, setToast] = useState<ToastState | null>(null);
-  const [accountOpen, setAccountOpen] = useState(false);
-  const accountRef = useRef<HTMLDivElement | null>(null);
-  const splitsHydrated = useRef(false);
-
-  const [invoiceTab, setInvoiceTab] = useState<"invoices" | "links">("invoices");
-  const [invoiceFilter, setInvoiceFilter] = useState<"all" | "pending" | "paid" | "overdue" | "cancelled">("all");
-  const [creatingInvoice, setCreatingInvoice] = useState(false);
-  const [customer, setCustomer] = useState("");
-  const [localAmount, setLocalAmount] = useState("");
-  const [currency, setCurrency] = useState<Currency>("USD");
-  const [memoNote, setMemoNote] = useState("");
-  const [dueDate, setDueDate] = useState("");
-  const [customSplit, setCustomSplit] = useState(false);
-  const [invMain, setInvMain] = useState("70");
-  const [invTax, setInvTax] = useState("20");
-  const [invPartner, setInvPartner] = useState("10");
-  const [invoiceErrors, setInvoiceErrors] = useState<Record<string, string>>({});
-  const [createdInvoice, setCreatedInvoice] = useState<Invoice | null>(null);
-  const [createdPayout, setCreatedPayout] = useState<RecurringPayout | null>(null);
-  const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
-  const [createdLink, setCreatedLink] = useState<PaymentLink | null>(null);
-  const [linkTitle, setLinkTitle] = useState("");
-  const [linkAmount, setLinkAmount] = useState("");
-  const [linkCurrency, setLinkCurrency] = useState<Currency>("USD");
-  const [linkErrors, setLinkErrors] = useState<Record<string, string>>({});
-  const [showQr, setShowQr] = useState<string | null>(null);
-
-  const [setupName, setSetupName] = useState("");
-  const [setupMain, setSetupMain] = useState("");
-  const [setupTax, setSetupTax] = useState("");
-  const [setupPartner, setSetupPartner] = useState("");
-  const [mainPct, setMainPct] = useState("70");
-  const [taxPct, setTaxPct] = useState("20");
-  const [partnerPct, setPartnerPct] = useState("10");
-  const [setupErrors, setSetupErrors] = useState<Record<string, string>>({});
-  const [shownRecoveryKey, setShownRecoveryKey] = useState("");
-  const [revealRecovery, setRevealRecovery] = useState(false);
-
-  const [payoutFilter, setPayoutFilter] = useState<"all" | "active" | "paused" | "cancelled">("all");
-  const [creatingPayout, setCreatingPayout] = useState(false);
-  const [recLabel, setRecLabel] = useState("");
-  const [recAmount, setRecAmount] = useState("");
-  const [recCadence, setRecCadence] = useState<"daily" | "weekly" | "monthly">("monthly");
-  const [recRecipient, setRecRecipient] = useState("");
-  const [payoutErrors, setPayoutErrors] = useState<Record<string, string>>({});
-  const [editingPayout, setEditingPayout] = useState<string | null>(null);
-  const [vaultAmount, setVaultAmount] = useState("");
-  const [limitAmount, setLimitAmount] = useState("500");
-
-  const [freezeOpen, setFreezeOpen] = useState(false);
-  const [recoverOpen, setRecoverOpen] = useState(false);
-  const [recoveryInput, setRecoveryInput] = useState("");
-  const [confirmPayout, setConfirmPayout] = useState<RecurringPayout | null>(null);
-
-  const saved = loadSavedWorkspace();
-  const activity = state?.activity || [];
-  const view: ViewId = route.name === "app" ? route.view : "home";
-
-  const loadState = async () => {
-    try {
-      const session = await api("/api/session");
-      if (workspace?.setupComplete && session.expired) {
-        setSessionExpired(true);
-      } else {
-        setSessionExpired(false);
-      }
-      const data = await api("/api/state");
-      setState(data);
-      setLoadError(null);
-      if (data.recoveryKey) setShownRecoveryKey(data.recoveryKey);
-      if (data.spendingLimit) setLimitAmount(String(xlmNumber(data.spendingLimit)));
-      if (!splitsHydrated.current && data.splitRules?.length === 3) {
-        setMainPct(String((data.splitRules.find((r: { label: string }) => r.label === "MAIN")?.bps || 7000) / 100));
-        setTaxPct(String((data.splitRules.find((r: { label: string }) => r.label === "TAX")?.bps || 2000) / 100));
-        setPartnerPct(String((data.splitRules.find((r: { label: string }) => r.label === "PARTNER")?.bps || 1000) / 100));
-        splitsHydrated.current = true;
-      }
-      if (workspace && data.setupComplete && !workspace.setupComplete) {
-        const next = {
-          ...workspace,
-          setupComplete: true,
-          businessName: data.businessName || workspace.businessName,
-          recoveryKey: data.recoveryKey || workspace.recoveryKey,
-          wallets: {
-            main: data.accounts.mainWallet || workspace.wallets.main,
-            tax: data.accounts.taxWallet || workspace.wallets.tax,
-            partner: data.accounts.partnerWallet || workspace.wallets.partner,
-          },
-        };
-        saveWorkspace(next);
-        setWorkspace(next);
-      }
-    } catch (e: any) {
-      setLoadError(e.message);
-    }
-  };
-
-  useEffect(() => {
-    platformPasskeyAvailable().then(setCanUsePasskey);
-  }, []);
-
-  useEffect(() => {
-    if (workspace) loadState();
-  }, [workspace?.id]);
-
-  useEffect(() => {
-    if (!workspace) return;
-    const id = window.setInterval(() => loadState(), 4000);
-    return () => window.clearInterval(id);
-  }, [workspace?.id]);
-
+  const [menu, popup] = useState(false);
+  const [panel, show] = useState("");
+  const [reserveId, setReserveId] = useState("");
+  const [selected, pick] = useState("");
+  const [customer, client] = useState("");
+  const [search, filter] = useState("");
+  const [editing, edit] = useState<Schedule>();
+  const [draft, draftInvoice] = useState(false);
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [path, createdInvoice?.id, createdPayout?.id, selectedInvoice?.id, workspace?.setupComplete]);
+    fail("");
+  }, [panel]);
+  function go(id: string) {
+    history.pushState({}, "", id === "landing" ? "/" : "/" + id);
+    select(id);
+    setReserveId("");
+    show("");
+    filter("");
+    popup(false);
+    fail("");
 
+    window.scrollTo(0, 0);
+  }
   useEffect(() => {
-    if (!toast) return;
-    const id = window.setTimeout(() => setToast(null), toast.copyKey ? 12000 : 4200);
-    return () => window.clearTimeout(id);
-  }, [toast]);
-
-  useEffect(() => {
-    if (!workspace) return;
-    setSetupName(workspace.businessName);
-    setSetupMain(workspace.wallets.main);
-    setSetupTax(workspace.wallets.tax);
-    setSetupPartner(workspace.wallets.partner);
-    if (!splitsHydrated.current) {
-      setMainPct(String(workspace.shares.main));
-      setTaxPct(String(workspace.shares.tax));
-      setPartnerPct(String(workspace.shares.partner));
+    function back() {
+      const r = parsePath(location.pathname);
+      select(r.name === "app" ? r.view : "landing");
+      show("");
+      popup(false);
     }
-  }, [workspace?.id]);
-
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, []);
+  async function load(sync = false) {
+    const ticket = ++requestNumber.current;
+    if (sync) await post("sync");
+    const next = await api("/api/state");
+    if (ticket === requestNumber.current) set(next);
+    return next as State;
+  }
   useEffect(() => {
-    if (!accountOpen) return;
-    const onPointer = (event: MouseEvent | TouchEvent) => {
-      if (!accountRef.current?.contains(event.target as Node)) setAccountOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setAccountOpen(false);
-    };
-    document.addEventListener("mousedown", onPointer);
-    document.addEventListener("touchstart", onPointer);
-    document.addEventListener("keydown", onKey);
+    if (!workspace || view === "landing") return;
+    let active = true;
+    const initial = load();
+    const ticket = requestNumber.current;
+    void initial
+      .then((d) => {
+        if (active && ticket === requestNumber.current && d.needsSync) void load(true).catch(() => {});
+      })
+      .catch((e) => {
+        if (active && ticket === requestNumber.current) fail(reason(e));
+      });
     return () => {
-      document.removeEventListener("mousedown", onPointer);
-      document.removeEventListener("touchstart", onPointer);
-      document.removeEventListener("keydown", onKey);
+      active = false;
     };
-  }, [accountOpen]);
-
+  }, [workspace, view]);
   useEffect(() => {
-    if (route.name === "unknown") navigate("/", true);
-  }, [route.name]);
-
-  useEffect(() => {
-    if (pendingPath && workspace) {
-      navigate(pendingPath);
-      setPendingPath(null);
-    }
-  }, [pendingPath, workspace?.id]);
-
-  useEffect(() => {
-    if (pendingPath) return;
-    if (!workspace) {
-      if (route.name === "app" || route.name === "setup") navigate("/", true);
-      return;
-    }
-    const setupDone = workspace.setupComplete || Boolean(state?.setupComplete);
-    if (!setupDone && route.name !== "setup" && route.name !== "landing") {
-      navigate("/setup", true);
-      return;
-    }
-    if (setupDone && route.name === "setup") {
-      navigate("/home", true);
-    }
-  }, [workspace?.id, workspace?.setupComplete, state?.setupComplete, route.name, pendingPath]);
-
-  const runAction = async (label: string, fn: () => Promise<void>) => {
-    setBusy(label);
-    setToast(null);
+    if (!workspace || view === "landing" || !data?.rules?.length) return;
+    const refresh = () => {
+      if (!document.hidden && !busy) void load().catch(() => {});
+    };
+    window.addEventListener("focus", refresh);
+    const timer = setInterval(refresh, 60000);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [busy, workspace, view, data?.contract, data?.rules?.length]);
+  async function run(work: () => Promise<any>, after?: (d: State) => void) {
+    if (busy) return;
     try {
-      await fn();
-      await loadState();
-    } catch (e: any) {
-      setToast({ kind: "err", text: e.message || String(e) });
+      phase("Preparing…");
+      fail("");
+      await work();
+      phase("Checking balances…");
+      const updated = await load();
+      show("");
+      after?.(updated);
+    } catch (e) {
+      fail(reason(e));
     } finally {
-      setBusy(null);
+      phase("");
     }
-  };
-
-  const confirmPasskey = async () => {
-    if (!workspace) throw new Error("Sign in first.");
-    if (workspace.practiceMode) return;
-    await verifyPasskey(workspace.credentialIdHex);
-  };
-
-  const handleSignUp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!displayName.trim()) {
-      setAuthError("Enter a business name.");
-      return;
-    }
-    setAuthError(null);
-    setPasskeyFailed(false);
-    setBusy("Waiting for Face ID or fingerprint…");
+  }
+  function action(input: Record<string, unknown>, after?: (d: State) => void) {
+    void run(() => approve(input, phase), after);
+  }
+  function newInvoice(customerId = "", link = false) {
+    client(customerId);
+    draftInvoice(link);
+    fail("");
+    show("new");
+  }
+  function detail(id: string) {
+    pick(id);
+    show("detail");
+  }
+  function schedule(s?: Schedule) {
+    edit(s);
+    show("schedule");
+  }
+  async function logout() {
+    requestNumber.current++;
+    phase("Signing out…");
     try {
-      await startFreshApiSession();
-      const passkey = await createDevicePasskey(displayName.trim());
-      await verifyPasskey(passkey.credentialIdHex);
-      const session = createWorkspace({
-        name: displayName.trim(),
-        businessName: displayName.trim(),
-        passkeyEnabled: true,
-        credentialIdHex: passkey.credentialIdHex,
-      });
-      splitsHydrated.current = false;
-      setWorkspace(session);
-      setPendingPath("/setup");
-    } catch (err: any) {
-      setAuthError(err.message || "Could not create the workspace.");
-      setPasskeyFailed(true);
+      await post("session/reset");
+      clearWorkspace();
+      open(null);
+      set(undefined);
+      go("landing");
+    } catch (e) {
+      fail(reason(e));
     } finally {
-      setBusy(null);
+      phase("");
     }
-  };
-
-  const handlePracticeSignUp = async () => {
-    if (!displayName.trim()) {
-      setAuthError("Enter a business name.");
-      return;
-    }
-    await startFreshApiSession();
-    const session = createWorkspace({
-      name: displayName.trim(),
-      businessName: displayName.trim(),
-      practiceMode: true,
-    });
-    splitsHydrated.current = false;
-    setWorkspace(session);
-    setPendingPath("/setup");
-  };
-
-  const handleSignIn = async () => {
-    const existing = loadSavedWorkspace();
-    if (!existing) {
-      setAuthError("No saved workspace was found on this device. Create one to get started.");
-      return;
-    }
-    setAuthError(null);
-    setPasskeyFailed(false);
-    setBusy("Waiting for Face ID or fingerprint…");
-    try {
-      if (existing.practiceMode) {
-        throw new PasskeyError("This saved workspace uses practice mode. Continue with the practice-mode button.", "unavailable");
-      }
-      await verifyPasskey(existing.credentialIdHex);
-      saveWorkspace({ ...existing, passkeyEnabled: true });
-      splitsHydrated.current = false;
-      setWorkspace({ ...existing, passkeyEnabled: true });
-      setPendingPath(existing.setupComplete ? "/home" : "/setup");
-    } catch (err: any) {
-      setAuthError(err.message || "Could not sign in.");
-      setPasskeyFailed(true);
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const handlePracticeSignIn = () => {
-    const existing = loadSavedWorkspace();
-    if (!existing) {
-      setAuthError("No saved workspace was found on this device. Create one to get started.");
-      return;
-    }
-    saveWorkspace(existing);
-    splitsHydrated.current = false;
-    setWorkspace(existing);
-    setPendingPath(existing.setupComplete ? "/home" : "/setup");
-  };
-
-  const handleSignOut = () => {
-    clearWorkspace();
-    setWorkspace(null);
-    setAccountOpen(false);
-    setState(null);
-    setAuthError(null);
-    setCreatedInvoice(null);
-    setShowAuth(false);
-    splitsHydrated.current = false;
-    navigate("/");
-  };
-
-  const fillPracticeWallets = () => {
-    const wallets = state?.practiceWallets;
-    if (!wallets) return;
-    setSetupMain(wallets.mainWallet || "");
-    setSetupTax(wallets.taxWallet || "");
-    setSetupPartner(wallets.partnerWallet || "");
-    setSetupErrors({});
-  };
-
-  const applyPreset = (preset: (typeof PRESETS)[number]) => {
-    setMainPct(String(preset.main));
-    setTaxPct(String(preset.tax));
-    setPartnerPct(String(preset.partner));
-  };
-
-  const selectedPreset = PRESETS.find(
-    (preset) => preset.main === Number(mainPct) && preset.tax === Number(taxPct) && preset.partner === Number(partnerPct)
-  );
-
-  const validateSetup = () => {
-    const next: Record<string, string> = {};
-    if (!setupName.trim()) next.name = "Enter a business name.";
-    const mainErr = stellarAddressError(setupMain, "Business wallet");
-    const taxErr = stellarAddressError(setupTax, "Tax wallet");
-    const partnerErr = stellarAddressError(setupPartner, "Partner wallet");
-    if (mainErr) next.main = mainErr;
-    if (taxErr) next.tax = taxErr;
-    if (partnerErr) next.partner = partnerErr;
-    if (
-      setupMain.trim() &&
-      setupTax.trim() &&
-      setupPartner.trim() &&
-      new Set([setupMain.trim(), setupTax.trim(), setupPartner.trim()]).size !== 3
-    ) {
-      next.main = next.main || "Business, tax, and partner wallets must be different addresses.";
-    }
-    if (!sharesAreValid(mainPct, taxPct, partnerPct)) {
-      next.shares = "Each share must be a whole number above 0, and the three shares must add up to 100%.";
-    }
-    setSetupErrors(next);
-    return Object.keys(next).length === 0;
-  };
-
-  const saveSetup = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!workspace) return;
-    if (!validateSetup()) return;
-    const main = Number(mainPct);
-    const tax = Number(taxPct);
-    const partner = Number(partnerPct);
-    runAction("Saving workspace…", async () => {
-      const data = await api("/api/workspace", {
-        method: "POST",
-        body: JSON.stringify({
-          businessName: setupName.trim(),
-          wallets: { main: setupMain.trim(), tax: setupTax.trim(), partner: setupPartner.trim() },
-          shares: { main, tax, partner },
-        }),
-      });
-      const next = {
-        ...workspace,
-        businessName: setupName.trim(),
-        name: setupName.trim(),
-        setupComplete: true,
-        recoveryKey: data.recoveryKey,
-        wallets: { main: setupMain.trim(), tax: setupTax.trim(), partner: setupPartner.trim() },
-        shares: { main, tax, partner },
-      };
-      saveWorkspace(next);
-      setWorkspace(next);
-      setShownRecoveryKey(data.recoveryKey || "");
-      if (workspace.setupComplete) {
-        setToast({ kind: "ok", text: "Workspace settings saved." });
-        navigate("/settings");
-      } else {
-        setToast({
-          kind: "ok",
-          text: "Workspace saved. Copy your recovery key",
-          copyKey: data.recoveryKey || "",
-          safetyLink: true,
-        });
-        navigate("/home");
-      }
-    });
-  };
-
-  const restoreSetup = () => {
-    if (!workspace) return;
-    runAction("Restoring setup…", async () => {
-      const data = await api("/api/workspace", {
-        method: "POST",
-        body: JSON.stringify({
-          businessName: workspace.businessName,
-          wallets: workspace.wallets,
-          shares: workspace.shares,
-        }),
-      });
-      setSessionExpired(false);
-      setShownRecoveryKey(data.recoveryKey || workspace.recoveryKey || "");
-      setToast({ kind: "ok", text: "Workspace setup restored." });
-    });
-  };
-
-  const handleCreateInvoice = (e: React.FormEvent) => {
-    e.preventDefault();
-    const next: Record<string, string> = {};
-    if (!customer.trim()) next.customer = "Enter a customer name.";
-    if (!localAmount || Number(localAmount) < 0.01) next.amount = "Enter an amount of at least 0.01.";
-    if (customSplit && !sharesAreValid(invMain, invTax, invPartner)) {
-      next.split = "Custom shares must be whole numbers that add up to 100%.";
-    }
-    setInvoiceErrors(next);
-    if (Object.keys(next).length) return;
-    runAction("Creating invoice…", async () => {
-      const data = await api("/api/invoices", {
-        method: "POST",
-        body: JSON.stringify({
-          customer,
-          localAmount: Number(localAmount),
-          currency,
-          memoNote,
-          dueAt: dueDate || undefined,
-          splitOverride: customSplit ? { main: Number(invMain), tax: Number(invTax), partner: Number(invPartner) } : undefined,
-        }),
-      });
-      setCreatedInvoice(data.invoice);
-      setSelectedInvoice(null);
-      setCreatingInvoice(false);
-      setCustomer("");
-      setLocalAmount("");
-      setMemoNote("");
-      setDueDate("");
-      setCustomSplit(false);
-      setInvoiceErrors({});
-      setToast({ kind: "ok", text: `Invoice #${data.invoice.id} is ready.` });
-      navigate("/invoices");
-    });
-  };
-
-  const copyCheckout = async (token?: string) => {
-    if (!token) return;
-    await navigator.clipboard.writeText(checkoutUrl(token));
-    setToast({ kind: "ok", text: "Checkout link copied." });
-  };
-
-  const copyText = async (value: string, ok: string) => {
-    await navigator.clipboard.writeText(value);
-    setToast({ kind: "ok", text: ok });
-  };
-
-  const copyReminder = async (invoice: Invoice) => {
-    const url = checkoutUrl(invoice.checkoutToken);
-    const money = invoiceMoney(invoice, state?.quotes?.xlmUsd || 0.182);
-    const text = `Hi ${invoice.customer}, this is a friendly reminder that ${money.localLabel} is due for invoice #${invoice.id}. You can pay here: ${url}`;
-    await navigator.clipboard.writeText(text);
-    setToast({ kind: "ok", text: "Reminder copied. You can paste it into a message." });
-  };
-
-  const openCheckout = (token?: string) => {
-    if (!token) return;
-    window.open(payPath(token), "_blank", "noopener,noreferrer");
-  };
-
-  const handleCreateLink = (e: React.FormEvent) => {
-    e.preventDefault();
-    const next: Record<string, string> = {};
-    if (!linkTitle.trim()) next.title = "Enter a name for this payment link.";
-    if (!linkAmount || Number(linkAmount) < 0.01) next.amount = "Enter an amount of at least 0.01.";
-    setLinkErrors(next);
-    if (Object.keys(next).length) return;
-    runAction("Creating payment link…", async () => {
-      const data = await api("/api/links", {
-        method: "POST",
-        body: JSON.stringify({ title: linkTitle, localAmount: Number(linkAmount), currency: linkCurrency }),
-      });
-      setCreatedLink(data.link);
-      setLinkTitle("");
-      setLinkAmount("");
-      setLinkErrors({});
-      setToast({ kind: "ok", text: "Payment link is ready to share." });
-    });
-  };
-
-  const handleCreatePayout = (e: React.FormEvent) => {
-    e.preventDefault();
-    const next: Record<string, string> = {};
-    if (!recLabel.trim()) next.label = "Enter a payout name.";
-    const amount = Number(recAmount);
-    if (!Number.isFinite(amount) || amount < 0.1 || amount > 10000) next.amount = "Enter an amount between 0.1 and 10,000 XLM.";
-    const recipientErr = stellarAddressError(recRecipient, "Recipient wallet");
-    if (recipientErr) next.recipient = recipientErr;
-    setPayoutErrors(next);
-    if (Object.keys(next).length) return;
-    runAction("Saving payout schedule…", async () => {
-      const data = await api("/api/recurring", {
-        method: "POST",
-        body: JSON.stringify({
-          label: recLabel,
-          amountXlm: Number(recAmount),
-          cadence: recCadence,
-          recipient: recRecipient,
-        }),
-      });
-      const vault = xlmNumber(state?.balances.vault || state?.balances.routerReserve);
-      const schedule = (data.schedule || {}) as Partial<RecurringPayout>;
-      setCreatedPayout({
-        id: String(schedule.id || ""),
-        label: schedule.label || recLabel,
-        recipient: schedule.recipient || recRecipient,
-        amount: schedule.amount || String(Math.round(Number(recAmount) * 10_000_000)),
-        interval_secs: schedule.interval_secs || "",
-        cadence: schedule.cadence || recCadence,
-        next_due_at: schedule.next_due_at || "",
-        executions: Number(schedule.executions || 0),
-        active: schedule.active !== false,
-        paused: Boolean(schedule.paused),
-      });
-      setCreatingPayout(false);
-      setToast({
-        kind: Number(recAmount) > vault ? "warn" : "ok",
-        text:
-          Number(recAmount) > vault
-            ? `Payout schedule saved. Payout Vault has ${vault.toFixed(2)} XLM, but this payout needs ${Number(recAmount).toFixed(2)} XLM. Top up your vault before it is due.`
-            : "Payout schedule saved. It will be due after the chosen repeat period.",
-      });
-      setRecLabel("");
-      setRecAmount("");
-      setRecRecipient("");
-      setPayoutErrors({});
-      navigate("/payouts");
-    });
-  };
-
-  const sendPayout = (row: RecurringPayout, confirmOverLimit = false) =>
-    runAction(`Sending payout #${row.id}…`, async () => {
-      try {
-        await api(`/api/recurring/${row.id}/execute`, {
-          method: "POST",
-          body: JSON.stringify({ confirmOverLimit }),
-        });
-        setToast({ kind: "ok", text: `Payout #${row.id} was sent.` });
-      } finally {
-        setConfirmPayout(null);
-      }
-    });
-
-  const handleSendPayout = (row: RecurringPayout) => {
-    if (Number(row.next_due_at) * 1000 > Date.now()) {
-      setToast({
-        kind: "err",
-        text: "This payout is not due yet. In practice mode you can simulate the due date first.",
-      });
-      return;
-    }
-    const vault = xlmNumber(state?.balances.vault || state?.balances.routerReserve);
-    if (xlmNumber(row.amount) > vault) {
-      setToast({
-        kind: "err",
-        text: `Payout Vault has ${vault.toFixed(2)} XLM, but this payout needs ${xlmNumber(row.amount).toFixed(2)} XLM. Top up your vault first.`,
-      });
-      return;
-    }
-    const limit = xlmNumber(state?.spendingLimit);
-    if (limit && xlmNumber(row.amount) > limit) {
-      setConfirmPayout(row);
-      return;
-    }
-    sendPayout(row);
-  };
-
-  const goView = (next: ViewId) => {
-    setCreatedInvoice(null);
-    setCreatedPayout(null);
-    setSelectedInvoice(null);
-    if (next !== "invoices") setCreatingInvoice(false);
-    if (next !== "payouts") setCreatingPayout(false);
-    navigate(viewPath(next));
-  };
-
-  const openNewInvoice = () => {
-    setCreatedInvoice(null);
-    setSelectedInvoice(null);
-    setInvoiceTab("invoices");
-    setCreatingInvoice(true);
-    navigate("/invoices");
-  };
-
-  const openAuth = (mode: "signup" | "signin") => {
-    setAuthMode(mode);
-    setAuthError(null);
-    setPasskeyFailed(false);
-    setShowAuth(true);
-    navigate("/");
-  };
-
-  const filteredInvoices = useMemo(() => {
-    if (!state) return [];
-    const q = query.trim().toLowerCase();
-    return state.invoices.filter((inv) => {
-      const matchesQuery =
-        !q || [inv.id, inv.customer, inv.memo_note, inv.muxedAddress].some((v) => String(v).toLowerCase().includes(q));
-      if (!matchesQuery) return false;
-      if (invoiceFilter === "pending") return !inv.paid && inv.status !== "voided" && inv.status !== "refunded";
-      if (invoiceFilter === "paid") return inv.paid && inv.status !== "refunded";
-      if (invoiceFilter === "overdue") return dueLabel(inv) === "Overdue";
-      if (invoiceFilter === "cancelled") return inv.status === "voided" || inv.status === "refunded";
-      return true;
-    });
-  }, [state, query, invoiceFilter]);
-
-  const filteredPayouts = useMemo(() => {
-    if (!state) return [];
-    const q = query.trim().toLowerCase();
-    return state.recurring.filter((row) => {
-      const matchesQuery = !q || [row.id, row.label, row.recipient].some((v) => String(v).toLowerCase().includes(q));
-      if (!matchesQuery) return false;
-      if (payoutFilter === "active") return row.active && !row.paused;
-      if (payoutFilter === "paused") return Boolean(row.paused);
-      if (payoutFilter === "cancelled") return !row.active;
-      return true;
-    });
-  }, [state, query, payoutFilter]);
-
-  const landing = (
-    <div className="stage public">
-      <div className="ambient" />
-      <header className="landing-bar glass">
-        <button className="brand-button" type="button" onClick={() => { setShowAuth(false); navigate("/"); }}>
-          <BrandMark />
-        </button>
-        <nav className="landing-links" aria-label="Landing sections">
-          <a href="#how">How it works</a>
-          <a href="#features">Features</a>
-          <a href="#benefits">Benefits</a>
-        </nav>
-        {workspace ? (
-          <button className="btn primary" type="button" onClick={() => navigate(workspace.setupComplete ? "/home" : "/setup")}>
-            Back to Dashboard
+  }
+  if (view === "landing" || !workspace)
+    return (
+      <Welcome
+        workspace={workspace}
+        onOpen={(s) => {
+          saveWorkspace(s);
+          open(s);
+          go("home");
+        }}
+      />
+    );
+  const ready = !!data?.rules?.length;
+  const nav = views.map(([id, title, Icon]) => (
+    <button
+      className={view === id ? "active" : ""}
+      aria-current={view === id ? "page" : undefined}
+      key={id}
+      onClick={() => go(id)}
+    >
+      <Icon />
+      <span>{title}</span>
+    </button>
+  ));
+  const info = (
+    <>
+      <Busy message={busy || (!data && !error ? "Opening your workspace…" : "")} />
+      {error && (
+        <div className="live-note error" role="alert">
+          {error}
+          <button type="button" className="plain" onClick={() => (data ? fail("") : location.reload())}>
+            {data ? "Dismiss" : "Retry"}
           </button>
-        ) : showAuth ? (
-          <button className="btn ghost" type="button" onClick={() => setShowAuth(false)}>
-            Back
-          </button>
-        ) : (
-          <div className="btn-row">
-            <button className="btn ghost" type="button" onClick={() => openAuth("signin")}>
-              Sign In
-            </button>
-            <button className="btn primary" type="button" onClick={() => openAuth("signup")}>
-              Get Started
-            </button>
-          </div>
-        )}
-      </header>
-
-      {!showAuth || workspace ? (
-        <main className="landing">
-          <section className="hero">
-            <div className="hero-copy">
-              <h1>Get paid in XLM. Split every payment automatically.</h1>
-              <p className="lede">Customers pay and settle in XLM on Stellar.</p>
-              <div className="hero-actions">
-                {workspace ? (
-                  <button className="btn primary" type="button" onClick={() => navigate(workspace.setupComplete ? "/home" : "/setup")}>
-                    Back to Dashboard
-                  </button>
-                ) : (
-                  <>
-                    <button className="btn primary" type="button" onClick={() => openAuth("signup")}>
-                      Get Started
-                    </button>
-                    <button className="btn ghost" type="button" onClick={() => openAuth("signin")}>
-                      Sign In
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-            <aside className="hero-preview glass" aria-label="Example invoice and automatic split">
-              <p className="eyebrow">Example invoice</p>
-              <h2>Invoice #1042 · Ada</h2>
-              <p className="preview-amount">120.00 USD · 659.34 XLM</p>
-              <div className="split-bar" aria-label="Example split">
-                <i className="biz" style={{ width: "70%" }} />
-                <i className="tax" style={{ width: "20%" }} />
-                <i className="partner" style={{ width: "10%" }} />
-              </div>
-              <ul className="preview-split">
-                <li><span>Business 70%</span><b>461.54 XLM</b></li>
-                <li><span>Tax 20%</span><b>131.87 XLM</b></li>
-                <li><span>Partner 10%</span><b>65.93 XLM</b></li>
-              </ul>
-            </aside>
-          </section>
-
-          <section className="how-strip" id="how" aria-label="How Pay4All works">
-            <h2 className="section-title">How it works</h2>
-            <div className="flow-steps">
-              {[
-                ["1", "Create an invoice", "Add a customer and amount."],
-                ["2", "Customer pays XLM", "They settle the invoice in XLM."],
-                ["3", "Money splits automatically", "Each share goes to its wallet."],
-              ].map(([step, title, copy], index) => (
-                <article className="glass feature-card flow-card" key={step}>
-                  <span className="badge blue">{step}</span>
-                  <h3>{title}</h3>
-                  <p>{copy}</p>
-                  {index < 2 && <span className="flow-arrow" aria-hidden="true">→</span>}
-                </article>
-              ))}
-            </div>
-          </section>
-
-          <section className="feature-showcase" id="features">
-            <h2 className="section-title">What you get</h2>
-            <div className="feature-layout">
-              <article className="glass feature-card featured">
-                <h3>Automatic splits</h3>
-                <p>Paid invoices split across your wallets at once.</p>
-                <div className="split-bar" aria-label="Example 70 20 10 split">
-                  <i className="biz" style={{ width: "70%" }} />
-                  <i className="tax" style={{ width: "20%" }} />
-                  <i className="partner" style={{ width: "10%" }} />
-                </div>
-                <ul className="preview-split">
-                  <li><span>Business</span><b>70%</b></li>
-                  <li><span>Tax</span><b>20%</b></li>
-                  <li><span>Partner</span><b>10%</b></li>
-                </ul>
-              </article>
-              <div className="feature-stack">
-                <article className="glass feature-card">
-                  <h3>Price protection</h3>
-                  <p>Three live prices are checked before money moves.</p>
-                </article>
-                <article className="glass feature-card">
-                  <h3>Face ID</h3>
-                  <p>Open your workspace with Face ID or fingerprint.</p>
-                </article>
-                <article className="glass feature-card">
-                  <h3>Emergency freeze</h3>
-                  <p>Pause payouts if a device goes missing.</p>
-                </article>
-              </div>
-            </div>
-          </section>
-
-          <section className="benefit-grid" id="benefits">
-            <h2 className="section-title">Merchants and customers</h2>
-            <article className="glass feature-card">
-              <h3>Merchants</h3>
-              <ul className="plain-list">
-                <li>Private invoice checkout links</li>
-                <li>Split each payment automatically</li>
-                <li>Scheduled vault payout plans</li>
-              </ul>
-            </article>
-            <article className="glass feature-card">
-              <h3>Customers</h3>
-              <ul className="plain-list">
-                <li>Clear local and XLM totals</li>
-                <li>Pay and settle on Stellar</li>
-                <li>Save or print receipts</li>
-              </ul>
-            </article>
-          </section>
-
-          <section className="cta-strip glass">
-            <h2>Ready to send your first invoice?</h2>
-            {workspace ? (
-              <button className="btn primary" type="button" onClick={() => navigate(workspace.setupComplete ? "/home" : "/setup")}>
-                Back to Dashboard
-              </button>
-            ) : (
-              <button className="btn primary" type="button" onClick={() => openAuth("signup")}>
-                Get Started
-              </button>
-            )}
-          </section>
-        </main>
-      ) : (
-        <div className="auth-wrap">
-          <form
-            className="glass auth-card"
-            noValidate
-            onSubmit={
-              authMode === "signup"
-                ? handleSignUp
-                : (e) => {
-                    e.preventDefault();
-                    handleSignIn();
-                  }
-            }
-          >
-            <p className="promise">
-              {canUsePasskey === false ? "No passwords. Practice mode is available on this device." : "No passwords. Just Face ID or fingerprint."}
-            </p>
-            <h1>{authMode === "signup" ? "Create your workspace" : "Welcome back"}</h1>
-            <p className="lede">
-              {canUsePasskey === false
-                ? authMode === "signup"
-                  ? "Enter your business name, then continue in practice mode on this device."
-                  : "Open the workspace saved on this device in practice mode."
-                : authMode === "signup"
-                  ? "Enter your business name, then continue with Face ID or fingerprint."
-                  : "Use Face ID or fingerprint to open the workspace saved on this device."}
-            </p>
-            {authMode === "signup" && (
-              <label>
-                Business name
-                <input
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Your business name"
-                  maxLength={80}
-                />
-              </label>
-            )}
-            {authError && <div className="inline-error">{authError}</div>}
-            {busy && <p className="hint">{busy}</p>}
-            {canUsePasskey === null && <p className="hint">Checking whether this device can use Face ID or fingerprint…</p>}
-            {canUsePasskey && !passkeyFailed ? (
-              <button className="btn primary" type="submit" disabled={!!busy}>
-                {authMode === "signup" ? "Continue with Face ID / fingerprint" : "Sign in with Face ID / fingerprint"}
-              </button>
-            ) : canUsePasskey === false || passkeyFailed ? (
-              <>
-                {canUsePasskey === false && (
-                  <p className="hint">
-                    Face ID or fingerprint is not available on this device or browser. You can continue in practice mode
-                    instead.
-                  </p>
-                )}
-                {passkeyFailed && canUsePasskey && (
-                  <button className="btn primary" type="submit" disabled={!!busy}>
-                    Try again
-                  </button>
-                )}
-                <button
-                  className="btn ghost"
-                  type="button"
-                  disabled={!!busy}
-                  onClick={authMode === "signup" ? handlePracticeSignUp : handlePracticeSignIn}
-                >
-                  Continue in practice mode
-                </button>
-                <p className="hint">
-                  Practice mode saves this workspace on this device and uses test money. No real funds move.
-                </p>
-              </>
-            ) : null}
-            {canUsePasskey && saved?.practiceMode && authMode === "signin" && !passkeyFailed && (
-              <button className="btn ghost" type="button" onClick={handlePracticeSignIn}>
-                Sign in with practice mode
-              </button>
-            )}
-            <button className="text-link" type="button" onClick={() => openAuth(authMode === "signup" ? "signin" : "signup")}>
-              {authMode === "signup" ? "Already have a workspace? Sign in" : "Need a workspace? Create one"}
-            </button>
-            {saved && authMode === "signin" && <p className="hint">Saved workspace: {saved.businessName}</p>}
-          </form>
         </div>
       )}
-    </div>
+    </>
   );
-
-  if (!workspace || route.name === "landing") return landing;
-
-  if (!state) {
-    return (
-      <div className="stage">
-        <div className="ambient" />
-        <div className="glass loading-card">
-          <h2>Opening {workspace.businessName}</h2>
-          <p>{loadError || "Loading your workspace."}</p>
-          {loadError && (
-            <button className="btn primary" onClick={loadState}>
-              Try again
-            </button>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  const needsSetup = !workspace.setupComplete && !state.setupComplete;
-  const xlmUsd = state.quotes?.xlmUsd || price14ToUsd(state.oracleHealth.median_price);
-  const protectionOk = state.oracleHealth.healthy && !state.status.circuit_broken;
-  const frozen = state.status.frozen;
-  const practice = workspace.practiceMode || state.mode === "sandbox";
-  const recoveryKey = shownRecoveryKey || workspace.recoveryKey || "";
-  const setupSharesValid = sharesAreValid(mainPct, taxPct, partnerPct);
-
-  if (needsSetup || route.name === "setup") {
-    return (
-      <div className="stage public">
-        <div className="ambient" />
-        <header className="landing-bar glass">
-          <button className="brand-button" type="button" onClick={() => navigate("/")}>
-            <BrandMark />
-          </button>
-          <span className="chip warn">{practice ? PRACTICE_BADGE : "Setup"}</span>
-        </header>
-        <div className="auth-wrap">
-          <form className="glass auth-card setup-card" noValidate onSubmit={saveSetup}>
-            <p className="eyebrow">First-time setup</p>
-            <h1>Set up {workspace.businessName}</h1>
-            <p className="lede">Add the wallets that should receive each payment, then choose how the money is shared.</p>
-            {sessionExpired && (
-              <button className="btn ghost" type="button" onClick={restoreSetup}>
-                Restore setup
-              </button>
-            )}
-            <label>
-              Business name
-              <input value={setupName} maxLength={80} onChange={(e) => setSetupName(e.target.value)} />
-              {setupErrors.name && <span className="inline-error">{setupErrors.name}</span>}
-            </label>
-            <label>
-              Business wallet
-              <input
-                value={setupMain}
-                maxLength={56}
-                onChange={(e) => setSetupMain(e.target.value)}
-                placeholder="Stellar address starting with G"
-              />
-              {setupErrors.main && <span className="inline-error">{setupErrors.main}</span>}
-            </label>
-            <label>
-              Tax wallet
-              <input
-                value={setupTax}
-                maxLength={56}
-                onChange={(e) => setSetupTax(e.target.value)}
-                placeholder="Stellar address starting with G"
-              />
-              {setupErrors.tax && <span className="inline-error">{setupErrors.tax}</span>}
-            </label>
-            <label>
-              Partner wallet
-              <input
-                value={setupPartner}
-                maxLength={56}
-                onChange={(e) => setSetupPartner(e.target.value)}
-                placeholder="Stellar address starting with G"
-              />
-              {setupErrors.partner && <span className="inline-error">{setupErrors.partner}</span>}
-            </label>
-            <button className="btn ghost" type="button" onClick={fillPracticeWallets}>
-              Use practice wallets
-            </button>
-            <div className="btn-row">
-              {PRESETS.map((preset) => (
-                <button
-                  className={`btn ${selectedPreset?.id === preset.id ? "primary" : "ghost"}`}
-                  type="button"
-                  key={preset.id}
-                  onClick={() => applyPreset(preset)}
-                >
-                  {preset.label}
-                </button>
-              ))}
-            </div>
-            <div className="share-grid">
-              <label>
-                Business %
-                <input type="number" min="1" max="98" step="1" value={mainPct} onChange={(e) => setMainPct(e.target.value)} />
-              </label>
-              <label>
-                Tax %
-                <input type="number" min="1" max="98" step="1" value={taxPct} onChange={(e) => setTaxPct(e.target.value)} />
-              </label>
-              <label>
-                Partner %
-                <input type="number" min="1" max="98" step="1" value={partnerPct} onChange={(e) => setPartnerPct(e.target.value)} />
-              </label>
-            </div>
-            <ShareTotal main={mainPct} tax={taxPct} partner={partnerPct} />
-            {setupErrors.shares && <span className="inline-error">{setupErrors.shares}</span>}
-            <p className="lede">
-              On a $100 payment: ${mainPct || 0} Business · ${taxPct || 0} Tax · ${partnerPct || 0} Partner
-            </p>
-            {toast && <div className={`inline-error ${toast.kind === "ok" ? "ok" : ""}`}>{toast.text}</div>}
-            {busy && <p className="hint">{busy}</p>}
-            <button className="btn primary" type="submit" disabled={!!busy || !setupSharesValid}>
-              Save and open workspace
-            </button>
-          </form>
-        </div>
-      </div>
-    );
-  }
-
-  const moneyIn = xlmNumber(state.status.total_settled_volume);
-  const moneyOut = state.recurring.reduce((sum, row) => sum + xlmNumber(row.amount) * row.executions, 0);
-  const pendingCount = state.invoices.filter((inv) => !inv.paid && inv.status !== "voided" && inv.status !== "refunded").length;
-  const scheduledCount = state.recurring.filter((row) => row.active).length;
-  const previewAmount = Number(localAmount) || 0;
-  const previewMain = customSplit ? Number(invMain) || 0 : Number(mainPct) || 0;
-  const previewTax = customSplit ? Number(invTax) || 0 : Number(taxPct) || 0;
-  const previewPartner = customSplit ? Number(invPartner) || 0 : Number(partnerPct) || 0;
-
-  return (
-    <div className="stage">
-      <div className="ambient" />
-      <aside className="sidebar glass" aria-label="Workspace">
-        <button className="brand-button" type="button" onClick={() => navigate("/")} aria-label="Pay4All landing page">
-          <BrandMark />
-        </button>
-        <nav className="sidebar-nav">
-          {NAV.map((item) => (
-            <button
-              key={item.id}
-              className={`side-btn ${view === item.id ? "active" : ""}`}
-              onClick={() => goView(item.id)}
-            >
-              {item.icon}
-              <span>{item.label}</span>
+  const header = (
+    <header className="workspace-header">
+      <button className="brand-button" onClick={() => go("landing")}>
+        <Wordmark />
+      </button>
+      {ready && (
+        <nav className="workspace-tabs">
+          {views.map(([id, title]) => (
+            <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => go(id)}>
+              {title}
             </button>
           ))}
         </nav>
-        <div className="sidebar-foot">
-          <span className={`chip ${practice ? "warn" : "ok"}`}>{practice ? PRACTICE_BADGE : "Live workspace"}</span>
-          <button className="text-link" type="button" onClick={() => navigate("/")}>
-            Landing Page
-          </button>
-        </div>
-      </aside>
-
+      )}
+      <div className="status-pills">
+        <span className="chip warn">Testnet</span>
+        {data?.frozen && <span className="chip bad">Frozen</span>}
+      </div>
+      <div className="account">
+        <button className="account-pill" aria-label="Account" onClick={() => popup(!menu)}>
+          <span className="avatar">{(data?.name || workspace.businessName)[0].toUpperCase()}</span>
+        </button>
+        {menu && (
+          <div className="account-menu glass">
+            {ready && (
+              <>
+                <button onClick={() => go("safety")}>Security</button>
+                <button onClick={() => go("settings")}>Settings</button>
+              </>
+            )}
+            <button onClick={logout}>Sign out</button>
+          </div>
+        )}
+      </div>
+    </header>
+  );
+  const frame = (children: React.ReactNode) => (
+    <div className="stage merchant live">
+      <div className="ambient" />
       <div className="shell">
-        <header className="topbar glass">
-          <button className="brand-button mobile-brand" type="button" onClick={() => navigate("/")}>
-            <BrandMark compact />
+        {header}
+        {info}
+        <fieldset disabled={!!busy} className="surface">
+          {children}
+        </fieldset>
+        {ready && <nav className="dock">{nav}</nav>}
+      </div>
+    </div>
+  );
+  if (!data)
+    return frame(
+      <div className="sheet setup-sheet glass">
+        {error ? (
+          <button className="btn" onClick={() => location.reload()}>
+            Try again
           </button>
-          <div className="page-title">
-            <strong>{PAGE_TITLES[view]}</strong>
-            <span>{workspace.businessName}</span>
-          </div>
-          <label className="search">
-            <IconSearch size={16} />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search invoices, payouts, or wallets…"
-              maxLength={80}
-            />
-          </label>
-          <button className="btn primary new-invoice-btn" type="button" onClick={openNewInvoice}>
-            + New Invoice
+        ) : (
+          "Opening your workspace…"
+        )}
+      </div>,
+    );
+  const d = data;
+  if (!ready || panel === "split")
+    return frame(
+      <Splits
+        recover={(file) =>
+          run(async () => {
+            const result = await (await import("./recovery")).recover(file, phase);
+            const next = { businessName: result.businessName, credentialIdHex: result.credentialIdHex };
+            saveWorkspace(next);
+            open(next);
+            return result;
+          })
+        }
+        data={d}
+        busy={busy}
+        cancel={ready ? () => show("") : undefined}
+        save={(rules, name, reserves) =>
+          action({ kind: "Split", rules, name, reserves }, () => {
+            if (!ready) go("home");
+          })
+        }
+      />,
+    );
+  const payments = d.history.filter((x) => x.kind === "Payment");
+  const invoices = d.invoices.filter((i) => !i.reusable);
+  const outstanding = invoices.filter((i) => i.status === "open");
+  const inv = d.invoices.find((i) => i.id === selected);
+  const main = d.rules[0].recipient;
+  const smart = main === d.contract;
+  const plans = d.schedules.filter((x) => !x.closed).sort((a, b) => a.due - b.due);
+  const next = plans.find((s) => !s.paused);
+  const hasReserve = d.reserves.length > 0;
+  const activeReserve = d.reserves.find((r) => r.id === reserveId);
+  const find = (s: string) => s.toLowerCase().includes(search.trim().toLowerCase());
+  const title = views.find((x) => x[0] === view)?.[1] || (view === "safety" ? "Security" : "Settings");
+  const price = (i: Inv) => (i.quote ? i.quote.local + " " + i.quote.currency : fmt(i.amount));
+  const links = panel === "links";
+  const addCustomer = () => {
+    go("customers");
+    show("addCustomer");
+  };
+  function formData(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    return Object.fromEntries(new FormData(e.currentTarget));
+  }
+  function openCustomer(id: string) {
+    client(id);
+    show("customer");
+  }
+  async function createCustomer(
+    fields: Record<string, FormDataEntryValue>,
+    done: (customer: Customer) => void,
+  ) {
+    if (busy) return;
+    phase("Saving customer…");
+    fail("");
+    try {
+      const c = await post("customers", fields);
+      requestNumber.current++;
+      set((old) => old && { ...old, customers: [c, ...old.customers.filter((x) => x.id !== c.id)] });
+      done(c);
+    } catch (e) {
+      fail(reason(e));
+    } finally {
+      phase("");
+    }
+  }
+  const invoiceList = (items: Inv[], empty = "No invoices yet.") => (
+    <div className="records">
+      {items.length === 0 && <p>{empty}</p>}
+      {items.map((i) => (
+        <button key={i.id} onClick={() => detail(i.id)}>
+          <span className="monogram">{i.customer[0]}</span>
+          <span>
+            {i.customer}
+            <small>
+              {i.reusable
+                ? "Reusable link"
+                : i.due
+                  ? "Due " + i.due
+                  : new Date(i.created).toLocaleDateString()}
+            </small>
+          </span>
+          <span className="record-value">
+            {price(i)}
+            <small>
+              {i.status === "void"
+                ? "Closed"
+                : i.status === "paid"
+                  ? "Paid"
+                  : i.reusable
+                    ? "Active"
+                    : "Unpaid"}
+            </small>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+  const descriptions: Record<string, string> = {
+    payments: "Create and track invoices and payment links.",
+    customers: "Manage your customers and their payment history.",
+    transfers: "Send XLM now or schedule payments from your available balance or a reserve.",
+    reserves: "Set money aside automatically or save towards a goal.",
+    activity: "Track your payments and transfers. Select a transaction hash to view it on Stellar.",
+  };
+  const viewTitle = (
+    <div className="panel-heading workspace-title">
+      <div>
+        <h1>{view === "home" ? "Welcome back, " + d.name : title}</h1>
+        {descriptions[view] && <p>{descriptions[view]}</p>}
+      </div>
+      <div className="btn-row">
+        {view === "home" && (
+          <button className="plain create-link" onClick={() => newInvoice("", true)}>
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2" />
+            </svg>
+            Payment link
           </button>
-          <div className="status-pills">
-            {practice && <span className="chip warn">{PRACTICE_BADGE}</span>}
-            {frozen && <span className="chip bad">Frozen</span>}
-            {!protectionOk && <span className="chip warn">Payments paused</span>}
-          </div>
-          <div className="account" ref={accountRef}>
-            <button className="account-pill" onClick={() => setAccountOpen((v) => !v)} aria-label="Account">
-              <span className="avatar">{workspace.businessName.slice(0, 1).toUpperCase()}</span>
-              <span className="account-meta">
-                <em>{workspace.passkeyEnabled ? "Face ID on" : "Account"}</em>
-              </span>
+        )}
+        {view === "customers" && (
+          <button className="btn primary" onClick={addCustomer}>
+            Add customer
+          </button>
+        )}
+        {["home", "payments"].includes(view) && (
+          <button className="btn primary" onClick={() => newInvoice("", links)}>
+            {view === "home" && <span aria-hidden="true">＋</span>}
+            {links ? "New payment link" : "New invoice"}
+          </button>
+        )}
+        {["transfers", "reserves", "activity"].includes(view) && (
+          <button className="btn" onClick={() => run(() => post("sync"))}>
+            Refresh
+          </button>
+        )}
+      </div>
+    </div>
+  );
+  const split = (
+    <section className="glass sheet">
+      <div className="panel-heading">
+        <div>
+          <h2>Payment split</h2>
+          <p>Choose how each customer payment is divided.</p>
+        </div>
+        <button className="plain" onClick={() => show("split")}>
+          Edit split
+        </button>
+      </div>
+      <Distribution rules={d.rules} addresses={view === "transfers"} />
+    </section>
+  );
+  function content() {
+    if (panel === "businessDetails")
+      return (
+        <section className="glass sheet focused compact">
+          <div className="panel-heading">
+            <h2>Business details</h2>
+            <button className="plain" onClick={() => show("")}>
+              Cancel
             </button>
-            {accountOpen && (
-              <div className="glass account-menu">
-                <button type="button" onClick={() => { goView("settings"); setAccountOpen(false); }}>
-                  <IconSettings size={16} /> Settings
+          </div>
+          <form
+            onSubmit={(e) => {
+              const name = String(formData(e).name).trim();
+              if (!name) return fail("Enter your business name.");
+              action({ kind: "Split", name, rules: d.rules, reserves: d.reserves });
+            }}
+          >
+            <label>
+              Business name
+              <input name="name" defaultValue={d.name} autoComplete="organization" maxLength={80} required />
+            </label>
+            <small>Customers see this name when they open a payment link or invoice.</small>
+            <button className="btn primary">Authorize with passkey</button>
+          </form>
+        </section>
+      );
+
+    if (panel === "newReserve" || (panel === "editReserve" && activeReserve))
+      return (
+        <ReserveEditor
+          data={d}
+          existing={panel === "editReserve" ? activeReserve : undefined}
+          busy={busy}
+          cancel={() => show(panel === "editReserve" ? "reserveDetail" : "")}
+          save={(reserves, rules) => action({ kind: "Split", rules, reserves, name: d.name })}
+        />
+      );
+    if (panel === "reserveDetail" && activeReserve)
+      return (
+        <>
+          <ReserveDetail data={d} fund={activeReserve} open={show} schedule={() => schedule()} />
+          <section className="sheet glass">
+            <h2>Activity</h2>
+            <Activity items={reserveEntries(d, activeReserve.id)} />
+          </section>
+        </>
+      );
+    if (panel === "new")
+      return (
+        <InvoiceEditor
+          data={d}
+          initial={customer}
+          link={draft}
+          busy={busy}
+          cancel={() => show(draft && view === "payments" ? "links" : "")}
+          createCustomer={createCustomer}
+          issue={(input) => action(input, (n) => detail(n.invoices[0].id))}
+        />
+      );
+    if (panel === "addCustomer")
+      return (
+        <section className="sheet glass focused compact">
+          <CustomerForm
+            cancel={() => show("")}
+            save={(fields) => createCustomer(fields, (c) => openCustomer(c.id))}
+          />
+        </section>
+      );
+    if (["save", "withdraw", "send", "transfer", "schedule", "topup"].includes(panel))
+      return (
+        <Money
+          panel={panel}
+          initialReserve={view === "reserves" ? activeReserve?.id : undefined}
+          edit={panel === "schedule" ? editing : undefined}
+          data={d}
+          busy={busy}
+          cancel={() => show(view === "reserves" && activeReserve ? "reserveDetail" : "")}
+          confirm={(v) =>
+            v.kind === "Deposit" || v.kind === "TopUp"
+              ? run(() => deposit(phase, v.amount, main, v.reserveId))
+              : action(v)
+          }
+        />
+      );
+    if (panel === "detail" && inv) {
+      const link = location.origin + "/pay/" + inv.token;
+      const settled = payments.filter((p) => p.invoice === inv.id);
+      return (
+        <section className="glass sheet compact">
+          <div className="panel-heading">
+            <h2>
+              {inv.reusable ? "Payment link" : "Invoice"} ·{" "}
+              {inv.status === "void"
+                ? "Closed"
+                : inv.status === "paid"
+                  ? "Paid"
+                  : inv.reusable
+                    ? "Active"
+                    : "Unpaid"}
+            </h2>
+            <button
+              className="plain"
+              onClick={() =>
+                show(view === "customers" ? "customer" : view === "payments" && inv.reusable ? "links" : "")
+              }
+            >
+              Back
+            </button>
+          </div>
+          <div className="editor-columns">
+            <div className="stack">
+              <h2>{inv.customer}</h2>
+              <strong className="big">{price(inv)}</strong>
+              {!inv.quote && <Equivalent amount={inv.amount} />}
+              {inv.quote && (
+                <small>
+                  {inv.status === "paid" ? "Paid" : "Estimated at issue"} · {fmt(inv.amount)}
+                  {inv.status === "open" && ". The XLM amount updates at checkout."}
+                </small>
+              )}
+              <p>
+                #{inv.id}
+                {inv.due ? " · Due " + inv.due : ""}
+              </p>
+              {inv.note && <p>{inv.note}</p>}
+              <Distribution
+                rules={inv.rules}
+                amount={inv.amount}
+                reserves={d.reserves}
+                allocations={!inv.reusable ? settled[0]?.allocations : undefined}
+              />
+              {inv.status === "open" && inv.rules.some((r) => r.save) && (
+                <small>Actual amounts depend on the reserve balances at checkout.</small>
+              )}
+              <Hash value={inv.hash} label={inv.reusable ? "Link on Stellar" : "Invoice on Stellar"} />
+              {settled.map((x) => (
+                <Hash key={x.hash} value={x.hash} label={"Paid " + fmt(x.amount)} />
+              ))}
+            </div>
+            {inv.status === "open" && (
+              <div className="stack share-box">
+                <QrCode value={link} />
+                <code>{link}</code>
+                <div className="btn-row">
+                  <Copy className="btn primary" label="Copy link" value={link} />
+                  <a className="btn" href={link} target="_blank" rel="noreferrer">
+                    Open checkout ↗
+                  </a>
+                </div>
+                <button
+                  className="plain"
+                  onClick={() => action({ kind: "Void", id: inv.id }, () => detail(inv.id))}
+                >
+                  {inv.reusable ? "Close link" : "Void invoice"}
                 </button>
-                <button type="button" onClick={handleSignOut}>Sign out</button>
               </div>
             )}
           </div>
-        </header>
-
-        {sessionExpired && (
-          <div className="toast glass warn floating-toast">
-            <span>This workspace session expired. Restore setup to keep using your saved wallets.</span>
-            <button className="btn ghost" type="button" onClick={restoreSetup}>Restore setup</button>
-          </div>
-        )}
-
-        <div className="canvas">
-          <main className="glass window">
-            {view === "home" && (
-              <>
-                <div className="kpi-strip">
-                  <article className="inset kpi-card">
-                    <span>Received</span>
-                    <strong>{fmtXlm(state.status.total_settled_volume)}</strong>
-                  </article>
-                  <article className="inset kpi-card">
-                    <span>Pending Invoices</span>
-                    <strong>{pendingCount}</strong>
-                  </article>
-                  <article className="inset kpi-card">
-                    <span>Split Vaults</span>
-                    <strong>3</strong>
-                  </article>
-                  <article className="inset kpi-card">
-                    <span>Scheduled Payouts</span>
-                    <strong>{scheduledCount}</strong>
-                  </article>
-                </div>
-                <section className="home-layout">
-                  <div className="home-main">
-                    <section className="inset">
-                      <h2>Split allocation</h2>
-                      {moneyIn === 0 && moneyOut === 0 ? (
-                        <p className="lede">No money has moved yet. Create an invoice to start receiving XLM.</p>
-                      ) : (
-                        <>
-                          <div className="split-bar" aria-label="Business Tax Partner split">
-                            <i className="biz" style={{ width: `${sharePct(state.splitRules[0]?.bps, 7000)}%` }} />
-                            <i className="tax" style={{ width: `${sharePct(state.splitRules[1]?.bps, 2000)}%` }} />
-                            <i className="partner" style={{ width: `${sharePct(state.splitRules[2]?.bps, 1000)}%` }} />
-                          </div>
-                          <p className="lede">
-                            Business {fmtXlm(state.balances.main)} · Tax {fmtXlm(state.balances.tax)} · Partner {fmtXlm(state.balances.partner)}
-                          </p>
-                          <p className="lede">
-                            Money in {fmtXlm(state.status.total_settled_volume)} · Money out {moneyOut.toLocaleString(undefined, { maximumFractionDigits: 2 })} XLM
-                          </p>
-                        </>
-                      )}
-                    </section>
-                    <section className="inset">
-                      <h2>Recent activity</h2>
-                      {activity.length === 0 && <p className="lede">No activity yet.</p>}
-                      {activity.slice(0, 6).map((item) => (
-                        <div className="activity-row" key={item.id}>
-                          <strong>{item.title}</strong>
-                          <span>{item.detail}</span>
-                        </div>
-                      ))}
-                    </section>
-                  </div>
-                  <div className="home-side">
-                    <section className="inset">
-                      <h2>Wallet balances</h2>
-                      {[
-                        ["Business", state.accounts.mainWallet, state.balances.main],
-                        ["Tax", state.accounts.taxWallet, state.balances.tax],
-                        ["Partner", state.accounts.partnerWallet, state.balances.partner],
-                        ["Payout Vault", "", state.balances.vault || state.balances.routerReserve],
-                      ].map(([title, address, value]) => (
-                        <div className="wallet-row" key={title}>
-                          <div>
-                            <strong>{title}</strong>
-                            <span>{fmtXlm(value)}</span>
-                            {address ? <em className="mono">{short(address)}</em> : null}
-                          </div>
-                          {address ? (
-                            <button className="btn ghost" type="button" onClick={() => copyText(address, `${title} wallet copied.`)}>
-                              Copy
-                            </button>
-                          ) : null}
-                        </div>
-                      ))}
-                    </section>
-                    <section className="inset">
-                      <h2>Quick actions</h2>
-                      <div className="stack-actions">
-                        <button className="btn primary" type="button" onClick={openNewInvoice}>
-                          + New Invoice
-                        </button>
-                        <button className="btn ghost" type="button" onClick={() => { setCreatingPayout(true); goView("payouts"); }}>
-                          Schedule payout
-                        </button>
-                        <button className="btn ghost" type="button" onClick={() => goView("safety")}>
-                          Open Safety
-                        </button>
-                      </div>
-                    </section>
-                  </div>
-                </section>
-              </>
-            )}
-
-            {view === "invoices" && createdInvoice && (
-              <>
-                <div className="window-head">
-                  <div>
-                    <p className="eyebrow">Invoice created</p>
-                    <h1>Invoice #{createdInvoice.id} is ready</h1>
-                    <p className="lede">
-                      {createdInvoice.customer} · {invoiceMoney(createdInvoice, xlmUsd).localLabel} · {fmtXlm(createdInvoice.amount)}
-                    </p>
-                  </div>
-                </div>
-                <QrCode value={checkoutUrl(createdInvoice.checkoutToken)} />
-                <p className="mono">{checkoutUrl(createdInvoice.checkoutToken)}</p>
-                <div className="btn-row">
-                  <button className="btn primary" type="button" onClick={() => copyCheckout(createdInvoice.checkoutToken)}>Copy checkout link</button>
-                  <button className="btn ghost" type="button" onClick={() => openCheckout(createdInvoice.checkoutToken)}>Open checkout</button>
-                  <button className="btn ghost" type="button" onClick={() => { setCreatedInvoice(null); setCreatingInvoice(true); }}>Create another invoice</button>
-                  <button className="btn ghost" type="button" onClick={() => setCreatedInvoice(null)}>Back to invoices</button>
-                </div>
-              </>
-            )}
-
-            {view === "invoices" && !createdInvoice && selectedInvoice && (
-              <>
-                <div className="window-head">
-                  <div>
-                    <p className="eyebrow">Invoice #{selectedInvoice.id}</p>
-                    <h1>{selectedInvoice.customer}</h1>
-                    <p className="lede">
-                      {invoiceMoney(selectedInvoice, xlmUsd).localLabel} · {fmtXlm(selectedInvoice.amount)} · {dueLabel(selectedInvoice)}
-                    </p>
-                  </div>
-                </div>
-                {selectedInvoice.paid && selectedInvoice.allocations && (
-                  <div className="list">
-                    <h2>Split breakdown</h2>
-                    <article className="row-card"><div><strong>Business</strong></div><b>{fmtXlm(selectedInvoice.allocations.main)}</b></article>
-                    <article className="row-card"><div><strong>Tax</strong></div><b>{fmtXlm(selectedInvoice.allocations.tax)}</b></article>
-                    <article className="row-card"><div><strong>Partner</strong></div><b>{fmtXlm(selectedInvoice.allocations.partner)}</b></article>
-                    <button className="btn primary" type="button" onClick={() => window.print()}>Print / Save Receipt</button>
-                  </div>
-                )}
-                {showQr === selectedInvoice.checkoutToken && selectedInvoice.checkoutToken && (
-                  <QrCode value={checkoutUrl(selectedInvoice.checkoutToken)} />
-                )}
-                <div className="btn-row">
-                  {!selectedInvoice.paid && selectedInvoice.status !== "voided" && (
-                    <>
-                      <button className="btn ghost" type="button" onClick={() => copyCheckout(selectedInvoice.checkoutToken)}>Copy Link</button>
-                      <button className="btn ghost" type="button" onClick={() => setShowQr((current) => current === selectedInvoice.checkoutToken ? null : selectedInvoice.checkoutToken || null)}>QR</button>
-                      <button className="btn ghost" type="button" onClick={() => copyReminder(selectedInvoice)}>Copy reminder</button>
-                      <button className="btn danger" type="button" onClick={() => runAction("Cancelling invoice…", async () => {
-                        await api(`/api/invoices/${selectedInvoice.id}/void`, { method: "POST" });
-                        setSelectedInvoice(null);
-                        setToast({ kind: "ok", text: "Invoice cancelled." });
-                      })}>Cancel / Void</button>
-                    </>
-                  )}
-                  {selectedInvoice.paid && selectedInvoice.status !== "refunded" && (
-                    <>
-                      <button className="btn ghost" type="button" onClick={() => window.print()}>Receipt</button>
-                      <button className="btn danger" type="button" onClick={() => runAction("Refunding invoice…", async () => {
-                        await api(`/api/invoices/${selectedInvoice.id}/refund`, { method: "POST" });
-                        setSelectedInvoice(null);
-                        setToast({ kind: "ok", text: "Invoice refunded." });
-                      })}>Refund</button>
-                    </>
-                  )}
-                  <button className="btn ghost" type="button" onClick={() => setSelectedInvoice(null)}>Back to invoices</button>
-                </div>
-              </>
-            )}
-
-            {view === "invoices" && !createdInvoice && !selectedInvoice && (
-              <>
-                <div className="window-head">
-                  <div>
-                    <p className="eyebrow">Invoices</p>
-                    <h1>{invoiceTab === "links" ? "Payment links" : "Invoices"}</h1>
-                  </div>
-                  <div className="btn-row">
-                    <button className={`btn ${invoiceTab === "invoices" ? "primary" : "ghost"}`} type="button" onClick={() => setInvoiceTab("invoices")}>Invoices</button>
-                    <button className={`btn ${invoiceTab === "links" ? "primary" : "ghost"}`} type="button" onClick={() => setInvoiceTab("links")}>Payment Links</button>
-                    {invoiceTab === "invoices" && creatingInvoice && (
-                      <button className="btn ghost" type="button" onClick={() => setCreatingInvoice(false)}>
-                        Close form
-                      </button>
-                    )}
-                  </div>
-                </div>
-                {invoiceTab === "invoices" ? (
-                  <>
-                    {creatingInvoice && (
-                      <div className="create-layout">
-                        <form className="settings-form inset" noValidate onSubmit={handleCreateInvoice}>
-                          <h2>New invoice</h2>
-                          <label>
-                            Customer
-                            <input value={customer} maxLength={80} onChange={(e) => setCustomer(e.target.value)} placeholder="Customer name" list="saved-customers" />
-                            <datalist id="saved-customers">
-                              {(state.customers || []).map((row) => (
-                                <option key={row.name} value={row.name}>{row.name} · paid {fmtXlm(row.totalPaid)}</option>
-                              ))}
-                            </datalist>
-                            {invoiceErrors.customer && <span className="inline-error">{invoiceErrors.customer}</span>}
-                          </label>
-                          <label>
-                            Amount
-                            <input type="number" min="0.01" step="0.01" value={localAmount} onChange={(e) => setLocalAmount(e.target.value)} placeholder="0.00" />
-                            {invoiceErrors.amount && <span className="inline-error">{invoiceErrors.amount}</span>}
-                          </label>
-                          <label>
-                            Currency
-                            <select value={currency} onChange={(e) => setCurrency(e.target.value as Currency)}>
-                              <option>USD</option><option>GBP</option><option>EUR</option><option>NGN</option>
-                            </select>
-                          </label>
-                          <label>
-                            Note
-                            <input value={memoNote} maxLength={120} onChange={(e) => setMemoNote(e.target.value)} placeholder="Optional note" />
-                          </label>
-                          <label>
-                            Due date
-                            <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
-                          </label>
-                          <label className="toggle-row">
-                            <input type="checkbox" checked={customSplit} onChange={(e) => setCustomSplit(e.target.checked)} />
-                            Customize split for this invoice
-                          </label>
-                          {customSplit && (
-                            <>
-                              <div className="share-grid">
-                                <label>Business %<input type="number" min="1" max="98" value={invMain} onChange={(e) => setInvMain(e.target.value)} /></label>
-                                <label>Tax %<input type="number" min="1" max="98" value={invTax} onChange={(e) => setInvTax(e.target.value)} /></label>
-                                <label>Partner %<input type="number" min="1" max="98" value={invPartner} onChange={(e) => setInvPartner(e.target.value)} /></label>
-                              </div>
-                              <ShareTotal main={invMain} tax={invTax} partner={invPartner} />
-                              {invoiceErrors.split && <span className="inline-error">{invoiceErrors.split}</span>}
-                            </>
-                          )}
-                          <button className="btn primary" type="submit" disabled={!!busy || (customSplit && !sharesAreValid(invMain, invTax, invPartner))}>
-                            Create invoice
-                          </button>
-                        </form>
-                        <aside className="inset preview-card">
-                          <p className="eyebrow">Live preview</p>
-                          <h2>{customer.trim() || "Customer name"}</h2>
-                          <p className="preview-amount">{previewAmount ? fmtLocal(previewAmount, currency) : fmtLocal(0, currency)}</p>
-                          <p className="lede">{memoNote.trim() || "Optional note"}{dueDate ? ` · due ${dueDate}` : ""}</p>
-                          <div className="split-bar">
-                            <i className="biz" style={{ width: `${previewMain}%` }} />
-                            <i className="tax" style={{ width: `${previewTax}%` }} />
-                            <i className="partner" style={{ width: `${previewPartner}%` }} />
-                          </div>
-                          <p className="lede">Business {previewMain}% · Tax {previewTax}% · Partner {previewPartner}%</p>
-                        </aside>
-                      </div>
-                    )}
-                    <div className="filter-tabs" role="tablist" aria-label="Invoice filters">
-                      {(["all", "pending", "paid", "overdue", "cancelled"] as const).map((id) => (
-                        <button key={id} className={`btn ${invoiceFilter === id ? "primary" : "ghost"}`} type="button" onClick={() => setInvoiceFilter(id)}>
-                          {id[0].toUpperCase() + id.slice(1)}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="list">
-                      {filteredInvoices.length === 0 && <p className="lede">No invoices match this view.</p>}
-                      {filteredInvoices.slice().reverse().map((inv) => (
-                        <InvoiceRow
-                          key={inv.id}
-                          inv={inv}
-                          xlmUsd={xlmUsd}
-                          onSelect={() => setSelectedInvoice(inv)}
-                          onCopy={() => copyCheckout(inv.checkoutToken)}
-                          onQr={() => { setSelectedInvoice(inv); setShowQr(inv.checkoutToken || null); }}
-                          onReceipt={() => { setSelectedInvoice(inv); window.print(); }}
-                          onOpen={() => openCheckout(inv.checkoutToken)}
-                        />
-                      ))}
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <form className="settings-form inset" noValidate onSubmit={handleCreateLink}>
-                      <label>
-                        Name
-                        <input value={linkTitle} maxLength={80} onChange={(e) => setLinkTitle(e.target.value)} placeholder="1-Hour Consultation" />
-                        {linkErrors.title && <span className="inline-error">{linkErrors.title}</span>}
-                      </label>
-                      <label>
-                        Amount
-                        <input type="number" min="0.01" step="0.01" value={linkAmount} onChange={(e) => setLinkAmount(e.target.value)} placeholder="0.00" />
-                        {linkErrors.amount && <span className="inline-error">{linkErrors.amount}</span>}
-                      </label>
-                      <label>
-                        Currency
-                        <select value={linkCurrency} onChange={(e) => setLinkCurrency(e.target.value as Currency)}>
-                          <option>USD</option><option>GBP</option><option>EUR</option><option>NGN</option>
-                        </select>
-                      </label>
-                      <button className="btn primary" type="submit" disabled={!!busy}>Create payment link</button>
-                    </form>
-                    {createdLink && (
-                      <div className="inset">
-                        <h2>{createdLink.title}</h2>
-                        <QrCode value={checkoutUrl(createdLink.checkoutToken)} />
-                        <div className="btn-row">
-                          <button className="btn primary" type="button" onClick={() => copyCheckout(createdLink.checkoutToken)}>Copy link</button>
-                          <button className="btn ghost" type="button" onClick={() => openCheckout(createdLink.checkoutToken)}>Open checkout</button>
-                        </div>
-                      </div>
-                    )}
-                    <div className="list">
-                      {(state.paymentLinks || []).length === 0 && <p className="lede">No reusable payment links yet.</p>}
-                      {(state.paymentLinks || []).map((link) => (
-                        <article className="row-card" key={link.id}>
-                          <div>
-                            <strong>{link.title}</strong>
-                            <span>{fmtLocal(Number(link.localAmount), link.currency)} · {fmtXlm(link.amount)} · paid {link.payments} time{link.payments === 1 ? "" : "s"}</span>
-                          </div>
-                          <div className="btn-row">
-                            <button className="btn ghost" type="button" onClick={() => copyCheckout(link.checkoutToken)}>Copy link</button>
-                            <button className="btn primary" type="button" onClick={() => openCheckout(link.checkoutToken)}>Open checkout</button>
-                          </div>
-                        </article>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </>
-            )}
-
-            {view === "payouts" && createdPayout && (
-              <>
-                <div className="window-head">
-                  <div>
-                    <p className="eyebrow">Payout scheduled</p>
-                    <h1>{createdPayout.label} is scheduled</h1>
-                    <p className="lede">This payout will come from your Payout Vault when it is due.</p>
-                  </div>
-                </div>
-                <div className="list">
-                  <article className="row-card">
-                    <div>
-                      <strong>Recipient wallet</strong>
-                      <span className="mono">{short(createdPayout.recipient)}</span>
-                    </div>
-                    <button className="btn ghost" type="button" onClick={() => copyText(createdPayout.recipient, "Recipient wallet copied.")}>Copy</button>
-                  </article>
-                  <article className="row-card">
-                    <div>
-                      <strong>Amount</strong>
-                      <span>Paid from the Payout Vault</span>
-                    </div>
-                    <b>{fmtXlm(createdPayout.amount)}</b>
-                  </article>
-                  <article className="row-card">
-                    <div>
-                      <strong>Frequency</strong>
-                      <span>Repeats on this schedule</span>
-                    </div>
-                    <b>{cadenceLabel(createdPayout)}</b>
-                  </article>
-                  <article className="row-card">
-                    <div>
-                      <strong>Next due date</strong>
-                      <span>Send now waits until this date unless you simulate it in practice mode</span>
-                    </div>
-                    <b>{createdPayout.next_due_at ? new Date(Number(createdPayout.next_due_at) * 1000).toLocaleString() : "Not set"}</b>
-                  </article>
-                  <article className="row-card">
-                    <div>
-                      <strong>Status</strong>
-                      <span>{createdPayout.paused ? "Paused" : createdPayout.active ? "Ready when due" : "Cancelled"}</span>
-                    </div>
-                    <span className={`chip ${createdPayout.active && !createdPayout.paused ? "ok" : "warn"}`}>
-                      {createdPayout.paused ? "Paused" : createdPayout.active ? "Scheduled" : "Cancelled"}
-                    </span>
-                  </article>
-                </div>
-                <div className="btn-row">
-                  <button className="btn primary" type="button" onClick={() => { setCreatedPayout(null); setCreatingPayout(true); }}>
-                    Schedule another payout
-                  </button>
-                  <button className="btn ghost" type="button" onClick={() => setCreatedPayout(null)}>
-                    Back to payouts
-                  </button>
-                </div>
-              </>
-            )}
-
-            {view === "payouts" && !createdPayout && (
-              <>
-                <div className="window-head">
-                  <div>
-                    <p className="eyebrow">Payouts</p>
-                    <h1>Send money from your Payout Vault</h1>
-                    <p className="lede">Payouts use the vault only. If the vault is short, top it up first.</p>
-                  </div>
-                  <button className="btn primary" type="button" onClick={() => setCreatingPayout((v) => !v)}>
-                    {creatingPayout ? "Close form" : "Schedule payout"}
-                  </button>
-                </div>
-                <div className="inset">
-                  <h2>Payout Vault · {fmtXlm(state.balances.vault || state.balances.routerReserve)}</h2>
-                  <div className="btn-row">
-                    {practice && (
-                      <button className="btn ghost" type="button" onClick={() => runAction("Filling vault…", async () => {
-                        await api("/api/vault/fill", { method: "POST" });
-                        setToast({ kind: "ok", text: "Added 500 test XLM to the Payout Vault." });
-                      })}>Fill test vault (+500 XLM)</button>
-                    )}
-                  </div>
-                  <form className="form-grid" noValidate onSubmit={(e) => {
-                    e.preventDefault();
-                    runAction("Transferring to vault…", async () => {
-                      await api("/api/vault/transfer", { method: "POST", body: JSON.stringify({ amountXlm: Number(vaultAmount) }) });
-                      setVaultAmount("");
-                      setToast({ kind: "ok", text: "Moved money from Business to the Payout Vault." });
-                    });
-                  }}>
-                    <label>
-                      Transfer from Business Wallet
-                      <input type="number" min="0.1" step="0.1" value={vaultAmount} onChange={(e) => setVaultAmount(e.target.value)} placeholder="Amount in XLM" />
-                    </label>
-                    <button className="btn primary" type="submit" disabled={!!busy || frozen}>Transfer to Payout Vault</button>
-                  </form>
-                </div>
-                {creatingPayout && (
-                  <div className="create-layout">
-                    <form className="settings-form inset" noValidate onSubmit={handleCreatePayout}>
-                      <h2>{editingPayout ? "Edit payout" : "New payout"}</h2>
-                      <label>
-                        Name
-                        <input value={recLabel} maxLength={40} onChange={(e) => setRecLabel(e.target.value)} placeholder="Family support" list="payout-contacts" />
-                        <datalist id="payout-contacts">
-                          {(state.payoutContacts || []).map((row) => (
-                            <option key={row.wallet} value={row.name}>{row.wallet}</option>
-                          ))}
-                        </datalist>
-                        {payoutErrors.label && <span className="inline-error">{payoutErrors.label}</span>}
-                      </label>
-                      <label>
-                        Amount (XLM)
-                        <input type="number" min="0.1" max="10000" step="0.1" value={recAmount} onChange={(e) => setRecAmount(e.target.value)} placeholder="0.00" />
-                        <span className="hint">Limit: 0.1–10,000 XLM</span>
-                        {payoutErrors.amount && <span className="inline-error">{payoutErrors.amount}</span>}
-                      </label>
-                      <label>
-                        Repeats
-                        <select value={recCadence} onChange={(e) => setRecCadence(e.target.value as "daily" | "weekly" | "monthly")}>
-                          <option value="daily">Daily</option>
-                          <option value="weekly">Weekly</option>
-                          <option value="monthly">Monthly</option>
-                        </select>
-                      </label>
-                      <label>
-                        Recipient wallet
-                        <input value={recRecipient} maxLength={56} onChange={(e) => setRecRecipient(e.target.value)} placeholder="Stellar address starting with G" />
-                        {payoutErrors.recipient && <span className="inline-error">{payoutErrors.recipient}</span>}
-                      </label>
-                      <button className="btn primary" type="submit" disabled={!!busy || frozen}>Save schedule</button>
-                    </form>
-                    <aside className="inset preview-card">
-                      <p className="eyebrow">Live preview</p>
-                      <h2>{recLabel.trim() || "Payout name"}</h2>
-                      <p className="preview-amount">{recAmount ? `${Number(recAmount).toFixed(2)} XLM` : "0.00 XLM"}</p>
-                      <p className="lede">{recCadence} · {recRecipient ? short(recRecipient) : "Recipient wallet"}</p>
-                    </aside>
-                  </div>
-                )}
-                <div className="btn-row payout-helpers">
-                  {practice && state.practiceWallets?.contractorWallet && (
-                    <button className="btn ghost" type="button" onClick={() => setRecRecipient(state.practiceWallets?.contractorWallet || "")}>
-                      Fill test wallet
-                    </button>
-                  )}
-                  {(state.payoutContacts || []).map((row) => (
-                    <button className="btn ghost" type="button" key={row.wallet} onClick={() => { setRecLabel(row.name); setRecRecipient(row.wallet); setCreatingPayout(true); }}>
-                      {row.name}
-                    </button>
-                  ))}
-                </div>
-                <div className="filter-tabs" role="tablist" aria-label="Payout filters">
-                  {(["all", "active", "paused", "cancelled"] as const).map((id) => (
-                    <button key={id} className={`btn ${payoutFilter === id ? "primary" : "ghost"}`} type="button" onClick={() => setPayoutFilter(id)}>
-                      {id[0].toUpperCase() + id.slice(1)}
-                    </button>
-                  ))}
-                </div>
-                <div className="list">
-                  {filteredPayouts.length === 0 && <p className="lede">No payouts match this view.</p>}
-                  {filteredPayouts.map((row) => {
-                    const due = Number(row.next_due_at) * 1000;
-                    const dueText = due ? new Date(due).toLocaleString() : "No due date";
-                    return (
-                      <article className="row-card compact-row" key={row.id}>
-                        <div>
-                          <strong>{row.label}</strong>
-                          <span>
-                            {fmtXlm(row.amount)} · {cadenceLabel(row)} · {short(row.recipient)} · next due {dueText}
-                          </span>
-                        </div>
-                        <div className="btn-row">
-                          <span className={`chip ${row.active && !row.paused ? "ok" : "warn"}`}>
-                            {row.paused ? "Paused" : row.active ? "Scheduled" : "Cancelled"}
-                          </span>
-                          <button className="btn ghost" type="button" onClick={() => copyText(row.recipient, "Recipient wallet copied.")}>Copy</button>
-                          {practice && row.active && (
-                            <button className="btn ghost" type="button" onClick={() => runAction("Simulating due date…", async () => {
-                              await api(`/api/recurring/${row.id}/simulate-due`, { method: "POST" });
-                              setToast({ kind: "ok", text: "Due date simulated. This is a practice helper, not a real calendar change." });
-                            })}>Simulate due date</button>
-                          )}
-                          <button className="btn primary" disabled={!!busy || !row.active || row.paused || frozen} onClick={() => handleSendPayout(row)}>
-                            Send now
-                          </button>
-                          {row.active && (
-                            <button className="btn ghost" type="button" onClick={() => runAction(row.paused ? "Resuming…" : "Pausing…", async () => {
-                              await api(`/api/recurring/${row.id}/${row.paused ? "resume" : "pause"}`, { method: "POST" });
-                            })}>{row.paused ? "Resume" : "Pause"}</button>
-                          )}
-                          {row.active && (
-                            <button className="btn ghost" type="button" onClick={() => {
-                              setEditingPayout(row.id);
-                              setCreatingPayout(true);
-                              setRecLabel(row.label);
-                              setRecAmount(String(xlmNumber(row.amount)));
-                              setRecRecipient(row.recipient);
-                              setRecCadence(row.cadence || "monthly");
-                            }}>Edit</button>
-                          )}
-                          {row.active && (
-                            <button className="btn danger" type="button" onClick={() => runAction("Cancelling payout…", async () => {
-                              await api(`/api/recurring/${row.id}/cancel`, { method: "POST" });
-                            })}>Cancel</button>
-                          )}
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-                {editingPayout && (
-                  <button className="btn primary" type="button" onClick={() => runAction("Updating payout…", async () => {
-                    await api(`/api/recurring/${editingPayout}/edit`, {
-                      method: "POST",
-                      body: JSON.stringify({ label: recLabel, amountXlm: Number(recAmount), recipient: recRecipient, cadence: recCadence }),
-                    });
-                    setEditingPayout(null);
-                    setCreatingPayout(false);
-                    setToast({ kind: "ok", text: "Payout updated." });
-                  })}>Save payout edits</button>
-                )}
-              </>
-            )}
-
-            {view === "safety" && (
-              <>
-                <div className="window-head">
-                  <div>
-                    <p className="eyebrow">Safety</p>
-                    <h1>Price checks, freeze, and payout limits</h1>
-                    <p className="lede">Pay4All checks three live price sources before money moves. If a price looks wrong, checkout pauses.</p>
-                  </div>
-                </div>
-                <section className="settings-group">
-                  <h2>Price protection</h2>
-                  <div className="settings-row">
-                    <div>
-                      <strong>{protectionOk ? "Price safety check is active" : "Price safety check is paused"}</strong>
-                      <span>Current middle price: ${xlmUsd.toFixed(3)} per XLM</span>
-                    </div>
-                    <span className={`chip ${protectionOk ? "ok" : "warn"}`}>{protectionOk ? "Active" : "Paused"}</span>
-                  </div>
-                  {state.oracleHealth.readings.map((reading, index) => (
-                    <div className="settings-row" key={reading.feed || index}>
-                      <div>
-                        <strong>Price source {index + 1}</strong>
-                        <span>Checked just now</span>
-                      </div>
-                      <b>${price14ToUsd(reading.price).toFixed(3)}</b>
-                    </div>
-                  ))}
-                  <div className="settings-row">
-                    <div>
-                      <strong>Test a bad price</strong>
-                      <span>Pause checkout with a practice price mismatch.</span>
-                    </div>
-                    <button className="btn ghost" type="button" disabled={!!busy} onClick={() => runAction("Testing a bad price…", async () => {
-                      await api("/api/oracles/simulate-bad", { method: "POST" });
-                      setToast({ kind: "warn", text: "Price safety check paused. Customer payments are on hold until you resume." });
-                    })}>Test a bad price</button>
-                  </div>
-                  <div className="settings-row">
-                    <div>
-                      <strong>Resume payments</strong>
-                      <span>Available after a price pause.</span>
-                    </div>
-                    <button className="btn primary" type="button" disabled={!!busy || protectionOk} onClick={() => runAction("Resuming price checks…", async () => {
-                      await api("/api/oracles/restore", { method: "POST" });
-                      setToast({ kind: "ok", text: "Price safety check is active again." });
-                    })}>Resume</button>
-                  </div>
-                </section>
-                <section className="settings-group">
-                  <h2>Sign-in</h2>
-                  <div className="settings-row">
-                    <div>
-                      <strong>Face ID / fingerprint</strong>
-                      {workspace.practiceMode || !workspace.passkeyEnabled ? (
-                        <span>Practice mode is on. Face ID is not required, and this workspace stays saved on this device with test money.</span>
-                      ) : (
-                        <span className="face-status"><IconFace size={18} /> Face ID is on for this workspace.</span>
-                      )}
-                    </div>
-                    <span className={`chip ${workspace.passkeyEnabled ? "ok" : "warn"}`}>
-                      {workspace.passkeyEnabled ? "On" : "Practice"}
-                    </span>
-                  </div>
-                </section>
-                <section className="settings-group">
-                  <h2>Recovery key</h2>
-                  <div className="settings-row">
-                    <div>
-                      <strong>Offline recovery key</strong>
-                      <span>Save this offline. You will need it if this device is lost.</span>
-                      <p className="mono">{revealRecovery ? recoveryKey || "Save workspace setup to create a recovery key." : "••••-••••-••••-••••"}</p>
-                    </div>
-                    <div className="btn-row">
-                      <button className="btn ghost" type="button" onClick={() => setRevealRecovery((v) => !v)}>
-                        {revealRecovery ? "Hide" : "Reveal"}
-                      </button>
-                      <button className="btn ghost" type="button" onClick={async () => {
-                        if (!recoveryKey) return;
-                        await navigator.clipboard.writeText(recoveryKey);
-                        setToast({ kind: "ok", text: "Recovery key copied. Save it offline." });
-                      }}>Copy</button>
-                    </div>
-                  </div>
-                </section>
-                <form className="settings-group" noValidate onSubmit={(e) => {
-                  e.preventDefault();
-                  runAction("Saving payout limit…", async () => {
-                    await api("/api/safety/limit", { method: "POST", body: JSON.stringify({ amountXlm: Number(limitAmount) }) });
-                    setToast({ kind: "ok", text: "Payout limit saved." });
-                  });
-                }}>
-                  <h2>Payout limit</h2>
-                  <div className="settings-row">
-                    <label>
-                      Max single payout in XLM
-                      <input type="number" min="0.1" max="10000" step="0.1" value={limitAmount} onChange={(e) => setLimitAmount(e.target.value)} disabled={frozen} />
-                    </label>
-                    <button className="btn primary" type="submit" disabled={!!busy || frozen}>Save payout limit</button>
-                  </div>
-                </form>
-                <section className="settings-group danger-zone">
-                  <h2>Danger Zone</h2>
-                  <div className="settings-row">
-                    <div>
-                      <strong>Emergency freeze</strong>
-                      <span>
-                        {frozen
-                          ? "The account is frozen. Payouts and settings stay paused. Customers can still pay invoices."
-                          : "Freeze the account if a phone or laptop goes missing. Customers can still pay invoices."}
-                      </span>
-                    </div>
-                    {!frozen && <button className="btn danger" disabled={!!busy} onClick={() => setFreezeOpen(true)}>Freeze account</button>}
-                    {frozen && <button className="btn primary" disabled={!!busy} onClick={() => setRecoverOpen(true)}>Recover account</button>}
-                  </div>
-                </section>
-              </>
-            )}
-
-            {view === "settings" && (
-              <>
-                <div className="window-head">
-                  <div>
-                    <p className="eyebrow">Settings</p>
-                    <h1>Workspace settings</h1>
-                    <p className="lede">Update your business name, payout wallets, and how payments are shared.</p>
-                  </div>
-                </div>
-                <form className="settings-group" noValidate onSubmit={saveSetup}>
-                  <h2>Business</h2>
-                  <label>Business name<input value={setupName} maxLength={80} onChange={(e) => setSetupName(e.target.value)} disabled={frozen} /></label>
-                  {setupErrors.name && <span className="inline-error">{setupErrors.name}</span>}
-                  <label>Business wallet<input value={setupMain} maxLength={56} onChange={(e) => setSetupMain(e.target.value)} placeholder="Stellar address starting with G" disabled={frozen} /></label>
-                  {setupErrors.main && <span className="inline-error">{setupErrors.main}</span>}
-                  <label>Tax wallet<input value={setupTax} maxLength={56} onChange={(e) => setSetupTax(e.target.value)} placeholder="Stellar address starting with G" disabled={frozen} /></label>
-                  {setupErrors.tax && <span className="inline-error">{setupErrors.tax}</span>}
-                  <label>Partner wallet<input value={setupPartner} maxLength={56} onChange={(e) => setSetupPartner(e.target.value)} placeholder="Stellar address starting with G" disabled={frozen} /></label>
-                  {setupErrors.partner && <span className="inline-error">{setupErrors.partner}</span>}
-                  <button className="btn ghost" type="button" onClick={fillPracticeWallets} disabled={frozen}>Use practice wallets</button>
-                  <div className="btn-row">
-                    {PRESETS.map((preset) => (
-                      <button className={`btn ${selectedPreset?.id === preset.id ? "primary" : "ghost"}`} type="button" key={preset.id} onClick={() => applyPreset(preset)} disabled={frozen}>{preset.label}</button>
-                    ))}
-                  </div>
-                  <h2>How payments are shared</h2>
-                  <div className="share-grid">
-                    <label>Business %<input type="number" min="1" max="98" step="1" value={mainPct} onChange={(e) => setMainPct(e.target.value)} disabled={frozen} /></label>
-                    <label>Tax %<input type="number" min="1" max="98" step="1" value={taxPct} onChange={(e) => setTaxPct(e.target.value)} disabled={frozen} /></label>
-                    <label>Partner %<input type="number" min="1" max="98" step="1" value={partnerPct} onChange={(e) => setPartnerPct(e.target.value)} disabled={frozen} /></label>
-                  </div>
-                  <ShareTotal main={mainPct} tax={taxPct} partner={partnerPct} />
-                  {setupErrors.shares && <span className="inline-error">{setupErrors.shares}</span>}
-                  <p className="lede">On a $100 payment: ${mainPct || 0} Business · ${taxPct || 0} Tax · ${partnerPct || 0} Partner</p>
-                  <button className="btn primary" type="submit" disabled={!!busy || frozen || !setupSharesValid}>Save</button>
-                </form>
-                <section className="settings-group">
-                  <h2>Recovery key</h2>
-                  <div className="settings-row">
-                    <div>
-                      <strong>Offline recovery key</strong>
-                      <p className="mono">{revealRecovery ? recoveryKey : "••••-••••-••••-••••"}</p>
-                    </div>
-                    <div className="btn-row">
-                      <button className="btn ghost" type="button" onClick={() => setRevealRecovery((v) => !v)}>{revealRecovery ? "Hide" : "Reveal"}</button>
-                      <button className="btn ghost" type="button" onClick={async () => {
-                        if (!recoveryKey) return;
-                        await navigator.clipboard.writeText(recoveryKey);
-                        setToast({ kind: "ok", text: "Recovery key copied. Save it offline." });
-                      }}>Copy</button>
-                    </div>
-                  </div>
-                </section>
-                <section className="settings-group">
-                  <h2>Reports</h2>
-                  <div className="settings-row">
-                    <div>
-                      <strong>Tax and payment report</strong>
-                      <span>Download invoices, payouts, and wallet activity as a CSV file.</span>
-                    </div>
-                    <button className="btn ghost" type="button" onClick={() => downloadCsv().catch((err) => setToast({ kind: "err", text: err.message }))}>
-                      Export CSV
-                    </button>
-                  </div>
-                </section>
-              </>
-            )}
-          </main>
-        </div>
-      </div>
-
-      <nav className="dock glass" aria-label="Workspace">
-        {NAV.map((item) => (
-          <button key={item.id} className={view === item.id ? "active" : ""} onClick={() => goView(item.id)} aria-label={item.label}>
-            {item.icon}
-            <span>{item.label}</span>
-          </button>
-        ))}
-      </nav>
-
-      {(busy || toast) && (
-        <div className={`toast glass floating-toast ${toast?.kind || ""}`}>
-          <span>{toast?.text || busy}</span>
-          <div className="btn-row">
-            {toast?.copyKey && (
-              <button className="btn ghost" type="button" onClick={() => copyText(toast.copyKey || "", "Recovery key copied. Save it offline.")}>
-                Copy
-              </button>
-            )}
-            {toast?.safetyLink && (
-              <button className="btn ghost" type="button" onClick={() => goView("safety")}>
-                Open Safety
-              </button>
-            )}
-            {toast && (
-              <button className="btn ghost" type="button" onClick={() => setToast(null)}>
-                Dismiss
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {freezeOpen && (
-        <div className="modal-backdrop">
-          <div className="glass modal">
-            <h2>Freeze this account?</h2>
-            <p className="lede">Payouts and settings will pause. Customers can still pay invoices. Confirm to continue.</p>
-            <div className="btn-row">
-              <button className="btn ghost" type="button" onClick={() => setFreezeOpen(false)}>Cancel</button>
-              <button className="btn danger" type="button" disabled={!!busy} onClick={() => runAction("Turning on emergency freeze…", async () => {
-                await confirmPasskey();
-                await api("/api/guardian/freeze", { method: "POST", body: JSON.stringify({ reason: "LOSTKEY" }) });
-                setFreezeOpen(false);
-                setToast({ kind: "warn", text: "Emergency freeze is on. Payouts and settings are paused." });
-              })}>Confirm freeze</button>
+        </section>
+      );
+    }
+    if (view === "home")
+      return (
+        <>
+          {viewTitle}
+          <Overview
+            data={d}
+            labels={labels}
+            next={next}
+            hasReserve={hasReserve}
+            go={go}
+            schedule={() => {
+              go("transfers");
+              schedule();
+            }}
+            refresh={() => run(() => post("sync"))}
+            edit={() => show("split")}
+          />
+        </>
+      );
+    if (view === "payments") {
+      const rows = d.invoices.filter(
+        (i) => i.reusable === links && find([i.customer, i.id, i.note].join(" ")),
+      );
+      return (
+        <>
+          {viewTitle}
+          <section className="sheet glass">
+            <div className="payment-totals">
+              <div>
+                <small>Total received before splits</small>
+                <strong>{fmt(sum(payments))}</strong>
+                <Equivalent amount={sum(payments)} />
+              </div>
+              <div>
+                <small>Unpaid invoices</small>
+                <strong>{outstanding.length}</strong>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
-
-      {recoverOpen && (
-        <div className="modal-backdrop">
-          <div className="glass modal">
-            <h2>Recover this account</h2>
-            <p className="lede">Enter the recovery key you saved offline. This is how you recover if the original phone is gone.</p>
-            <label>
-              Recovery key
-              <input value={recoveryInput} onChange={(e) => setRecoveryInput(e.target.value)} placeholder="P4A-XXXX-XXXX-XXXX" maxLength={32} />
-            </label>
-            <div className="btn-row">
-              <button className="btn ghost" type="button" onClick={() => setRecoverOpen(false)}>Cancel</button>
-              <button className="btn primary" type="button" disabled={!!busy} onClick={() => runAction("Recovering account…", async () => {
-                await api("/api/guardian/recover", { method: "POST", body: JSON.stringify({ recoveryKey: recoveryInput }) });
-                if (canUsePasskey && !workspace.practiceMode) {
-                  try {
-                    const passkey = await createDevicePasskey(workspace.businessName);
-                    await verifyPasskey(passkey.credentialIdHex);
-                  } catch {
-                    /* optional new passkey */
-                  }
-                }
-                setRecoverOpen(false);
-                setRecoveryInput("");
-                setToast({ kind: "ok", text: "Account recovered. Payouts and settings are open again." });
-              })}>Recover with key</button>
+            <div className="subnav">
+              {["Invoices", "Payment links"].map((label, i) => (
+                <button
+                  key={label}
+                  aria-pressed={links === !!i}
+                  onClick={() => {
+                    filter("");
+                    show(i ? "links" : "");
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-          </div>
-        </div>
-      )}
-
-      {confirmPayout && (
-        <div className="modal-backdrop">
-          <div className="glass modal">
-            <h2>Confirm this larger payout?</h2>
-            <p className="lede">
-              {fmtXlm(confirmPayout.amount)} is above your {xlmNumber(state.spendingLimit)} XLM single-payout limit.
+            <p>
+              {links
+                ? "Share one link and accept payments from multiple customers."
+                : "Request a one-time payment from a customer."}
             </p>
-            <div className="btn-row">
-              <button className="btn ghost" type="button" onClick={() => setConfirmPayout(null)}>Cancel</button>
-              <button className="btn primary" type="button" onClick={() => sendPayout(confirmPayout, true)}>Confirm and send</button>
+            <input
+              type="search"
+              aria-label="Search payments"
+              placeholder={links ? "Search payment links" : "Search invoices"}
+              value={search}
+              onChange={(e) => filter(e.target.value)}
+            />
+            {invoiceList(rows, search ? "No results." : links ? "No payment links yet." : "No invoices yet.")}
+          </section>
+        </>
+      );
+    }
+    if (view === "customers") {
+      const person = d.customers.find((c) => c.id === customer);
+      if (panel === "customer" && person) {
+        const rows = invoices.filter((i) => i.customerId === person.id);
+        return (
+          <section className="sheet glass">
+            <div className="panel-heading">
+              <h2>{person.name}</h2>
+              <button className="plain" onClick={() => show("")}>
+                All customers
+              </button>
+            </div>
+            {person.email && <a href={"mailto:" + person.email}>{person.email}</a>}
+            {person.phone && <a href={"tel:" + person.phone}>{person.phone}</a>}
+            <div className="line">
+              <p>
+                {rows.filter((i) => i.status === "paid").length} paid ·{" "}
+                {rows.filter((i) => i.status === "open").length} unpaid
+              </p>
+              <button className="btn primary" onClick={() => newInvoice(person.id)}>
+                New invoice
+              </button>
+            </div>
+            {invoiceList(rows)}
+          </section>
+        );
+      }
+      const people = d.customers.filter((c) => find([c.name, c.email, c.phone].join(" ")));
+      return (
+        <>
+          {viewTitle}
+          <section className="sheet glass">
+            <input
+              type="search"
+              aria-label="Search customers"
+              placeholder="Search by name, email or phone"
+              value={search}
+              onChange={(e) => filter(e.target.value)}
+            />
+            <div className="records">
+              {!people.length && (
+                <p>{search ? "No matching customers." : "Add your first customer to get started."}</p>
+              )}
+              {people.map((c) => (
+                <button key={c.id} onClick={() => openCustomer(c.id)}>
+                  <span className="monogram">{c.name[0]}</span>
+                  <span>
+                    {c.name}
+                    <small>{c.email || c.phone}</small>
+                  </span>
+                  <span className="record-value">View →</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        </>
+      );
+    }
+    if (view === "transfers")
+      return (
+        <>
+          {viewTitle}
+          <div className="ledger-grid">
+            <section className="sheet glass">
+              <div>
+                <span className="eyebrow">Available</span>
+                <strong className="big">{fmt(d.business)}</strong>
+                <Equivalent amount={d.business} primary />
+              </div>
+              <div>
+                {d.external !== undefined && (
+                  <>
+                    <small>External wallet</small>
+                    <b>{fmt(d.external)}</b>
+                    <Equivalent amount={d.external} />
+                  </>
+                )}
+                <small>Receiving address</small>
+                <Address value={main} />
+              </div>
+              <div className="btn-row">
+                <button className="btn primary" onClick={() => show("transfer")}>
+                  Send XLM
+                </button>
+                {!smart && (
+                  <button className="btn" onClick={() => show("topup")}>
+                    Add funds
+                  </button>
+                )}
+                {smart && !d.funded && (
+                  <button
+                    className="btn"
+                    onClick={() =>
+                      run(async () => {
+                        const { id } = await post("fund");
+                        return post("submit", { id });
+                      })
+                    }
+                  >
+                    Get 25 test XLM
+                  </button>
+                )}
+              </div>
+              <button className="plain" onClick={() => go("reserves")}>
+                View reserves →
+              </button>
+            </section>
+            {split}
+          </div>
+          <section className="glass sheet">
+            <div className="panel-heading">
+              <div>
+                <h2>Scheduled payments</h2>
+                <p>Approve once with your passkey. Each payment uses only the balance you choose.</p>
+              </div>
+              <button className="btn primary" onClick={() => schedule()}>
+                Schedule payment
+              </button>
+            </div>
+            {!plans.length && <p>No upcoming payments.</p>}
+            {plans.map((s) => (
+              <div className="rule" key={s.id}>
+                <div className="line">
+                  <span>
+                    <b>{s.label}</b>
+                    <small>From {sourceFor(d, s.reserveId).name}</small>
+                    <small>
+                      {s.paused ? "Paused" : s.cadence + " · " + new Date(s.due * 1000).toLocaleString()}
+                    </small>
+                  </span>
+                  <span>
+                    <b>{fmt(s.amount)}</b>
+                    <Equivalent amount={s.amount} />
+                  </span>
+                </div>
+                <Address value={s.recipient} />
+                {BigInt(s.amount) > BigInt(sourceFor(d, s.reserveId).balance) && (
+                  <p>
+                    Add {fmt(BigInt(s.amount) - BigInt(sourceFor(d, s.reserveId).balance))} before the due
+                    date to avoid a skipped payment.
+                  </p>
+                )}
+                <div className="btn-row">
+                  <button className="btn" onClick={() => schedule(s)}>
+                    Edit
+                  </button>
+                  <button
+                    className="btn"
+                    onClick={() => action({ kind: s.paused ? "Resume" : "Pause", id: s.id })}
+                  >
+                    {s.paused ? "Resume" : "Pause"}
+                  </button>
+                  <button className="btn" onClick={() => action({ kind: "Cancel", id: s.id })}>
+                    Cancel schedule
+                  </button>
+                </div>
+              </div>
+            ))}
+          </section>
+        </>
+      );
+    if (view === "reserves")
+      return (
+        <>
+          {viewTitle}
+          <Reserves
+            data={d}
+            create={() => {
+              setReserveId("");
+              show("newReserve");
+            }}
+            open={(id) => {
+              setReserveId(id);
+              show("reserveDetail");
+            }}
+          />
+        </>
+      );
+    if (view === "activity")
+      return (
+        <>
+          {viewTitle}
+          <div className="overview history-page">
+            <RecentActivity data={d} labels={labels} go={go} full />
+          </div>
+        </>
+      );
+    if (view === "safety")
+      return (
+        <>
+          {viewTitle}
+          <section className="sheet glass">
+            <h2>{d.frozen ? "Business frozen" : "Emergency freeze"}</h2>
+            <p>
+              Pause checkout, transfers and changes to this workspace. External wallets remain under their
+              owner’s control.
+            </p>
+            <button className="btn" onClick={() => action({ kind: d.frozen ? "Unfreeze" : "Freeze" })}>
+              {d.frozen ? "Unfreeze" : "Freeze business"}
+            </button>
+          </section>
+          <section className="sheet glass">
+            <h2>Account recovery</h2>
+            <p>
+              Download a private recovery file and approve it with your passkey. Store it offline. Anyone with
+              the file can replace your passkey. A new file replaces the previous one.
+            </p>
+            <button
+              className="btn"
+              onClick={() => run(async () => (await import("./recovery")).backup(d.contract, phase))}
+            >
+              {d.backup ? "Replace recovery file" : "Create recovery file"}
+            </button>
+            {d.backup && (
+              <small>
+                Recovery enabled. On a new device, create a passkey, then choose Recover an existing workspace
+                during setup.
+              </small>
+            )}
+          </section>
+          <section className="sheet glass">
+            <h2>Reserve transfer limit</h2>
+            <p>This applies to withdrawals, transfers and scheduled payments from every reserve.</p>
+            <form onSubmit={(e) => action({ kind: "Limit", ...formData(e) })}>
+              <label>
+                Maximum per transfer (XLM) · 0 for no limit
+                <input name="amount" type="number" min="0" step="0.0000001" defaultValue={raw(d.limit)} />
+              </label>
+              <button className="btn">Save limit</button>
+            </form>
+          </section>
+        </>
+      );
+    return (
+      <>
+        {viewTitle}
+        <section className="glass preferences" aria-label="Workspace settings">
+          <div className="pref-group">
+            <h2>Business</h2>
+            <div>
+              <span>
+                <b>{d.name}</b>
+                <small>Business name</small>
+              </span>
+              <button className="plain" onClick={() => show("businessDetails")}>
+                Edit details
+              </button>
+            </div>
+            <div>
+              <span>
+                <b>Receiving address and payment split</b>
+                <Address value={main} />
+                <small>{d.rules.map((r) => r.label + " " + r.bps / 100 + "%").join(" · ")}</small>
+              </span>
+              <button className="plain" onClick={() => show("split")}>
+                Edit split
+              </button>
             </div>
           </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function InvoiceRow({
-  inv,
-  xlmUsd,
-  onSelect,
-  onCopy,
-  onQr,
-  onReceipt,
-  onOpen,
-}: {
-  inv: Invoice;
-  xlmUsd: number;
-  onSelect: () => void;
-  onCopy: () => void;
-  onQr: () => void;
-  onReceipt: () => void;
-  onOpen: () => void;
-}) {
-  const money = invoiceMoney(inv, xlmUsd);
-  const status = dueLabel(inv);
-  return (
-    <article className="row-card compact-row">
-      <button className="row-select" type="button" onClick={onSelect}>
-        <strong>
-          {inv.customer} · {money.localLabel}
-        </strong>
-        <span>
-          #{inv.id} · {money.xlmLabel} · {inv.memo_note || "Invoice"}
-        </span>
-      </button>
-      <div className="btn-row">
-        <span className={`chip ${inv.paid ? "ok" : "warn"}`}>{status}</span>
-        {!inv.paid && inv.status !== "voided" && inv.status !== "refunded" ? (
-          <>
-            <button className="btn ghost" type="button" onClick={onCopy}>Copy Link</button>
-            <button className="btn ghost" type="button" onClick={onQr}>QR</button>
-            <button className="btn primary" type="button" onClick={onOpen}>Open checkout</button>
-          </>
-        ) : inv.paid ? (
-          <button className="btn ghost" type="button" onClick={onReceipt}>Receipt</button>
-        ) : null}
-      </div>
-    </article>
+          <div className="pref-group">
+            <h2>Preferences</h2>
+            <div>
+              <span>
+                <b>Display currency</b>
+                <small>Show current estimates alongside XLM on this device.</small>
+              </span>
+              <CurrencyPicker />
+            </div>
+            <div>
+              <span>
+                <b>Transaction history</b>
+                <small>Download a record of your payments and transfers.</small>
+              </span>
+              <button className="plain" onClick={() => downloadCsv().catch((e) => fail(reason(e)))}>
+                Download CSV
+              </button>
+            </div>
+          </div>
+          <div className="pref-group">
+            <h2>Account</h2>
+            <div>
+              <span>
+                <b>Security</b>
+                <small>Account recovery, transfer limits and emergency freeze.</small>
+              </span>
+              <button className="plain" onClick={() => go("safety")}>
+                Manage security
+              </button>
+            </div>
+            <div>
+              <span>
+                <b>Current session</b>
+                <small>Sign out of Payllar on this device.</small>
+              </span>
+              <button className="plain" onClick={logout}>
+                Sign out
+              </button>
+            </div>
+          </div>
+        </section>
+      </>
+    );
+  }
+  return frame(
+    <CurrencyProvider>
+      <main className="window">{content()}</main>
+    </CurrencyProvider>,
   );
 }

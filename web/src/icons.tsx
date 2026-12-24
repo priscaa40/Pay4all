@@ -83,8 +83,24 @@ export function IconSettings(props: IconProps) {
 export function IconFace(props: IconProps) {
   return (
     <Svg {...props}>
-      <rect x="4" y="4" width="16" height="16" rx="5" stroke="currentColor" strokeWidth="1.7" />
-      <path d="M9 10.2v.2M15 10.2v.2M9.2 14.4c.8.8 1.8 1.2 2.8 1.2s2-.4 2.8-1.2" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+      <path d="M2 8V5a3 3 0 0 1 3-3h3m8 0h3a3 3 0 0 1 3 3v3m0 8v3a3 3 0 0 1-3 3h-3m-8 0H5a3 3 0 0 1-3-3v-3M7.5 8.5V11M16.5 8.5V11M12.2 8.5v4.2c0 1-.5 1.4-1.4 1.4M8 16c2.1 2.4 5.9 2.4 8 0" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" />
     </Svg>
   );
+}
+
+export function IconCustomers(props: IconProps) {
+  return <Svg {...props}>
+    <g fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+      <circle cx="9" cy="8" r="3.5"/><path d="M2.5 20v-1.5a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5V20M16 4.7a3.5 3.5 0 0 1 0 6.6M18 14a5 5 0 0 1 3.5 4.8V20"/>
+    </g>
+  </Svg>;
+}
+
+export function IconWallet(props: IconProps) {
+  return <Svg {...props}>
+    <g fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round">
+      <path d="M19 8V4H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V6"/>
+      <path d="M21 12h-5a2 2 0 0 0 0 4h5"/>
+    </g>
+  </Svg>;
 }

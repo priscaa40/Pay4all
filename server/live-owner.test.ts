@@ -1,3 +1,4 @@
+import { testPasskey } from "./test/passkey.js";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import test from "node:test";
@@ -21,7 +22,14 @@ async function waitForHealth(port: number) {
 function startServer(env: NodeJS.ProcessEnv, port: number): ChildProcess {
   return spawn("npx", ["tsx", "server/index.ts"], {
     cwd: process.cwd(),
-    env: { ...process.env, ...env, PORT: String(port), HOST: "127.0.0.1", VERCEL: "" },
+    env: {
+      ...process.env,
+      ...env,
+      PORT: String(port),
+      PAYLLAR_STORE_PATH: `/tmp/payllar-access-${port}.json`,
+      HOST: "127.0.0.1",
+      VERCEL: "",
+    },
     stdio: "ignore",
     detached: true,
   });
@@ -36,106 +44,38 @@ function stopServer(child: ChildProcess) {
   }
 }
 
-async function post(port: number, path: string) {
-  return fetch(`http://127.0.0.1:${port}${path}`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-pay4all-session": "livetestsession01",
-    },
-    body: JSON.stringify({}),
-  });
-}
-
-test("sandbox writes stay available when signing secrets are unset", async () => {
-  const port = 3461;
-  const child = startServer(
-    {
-      OWNER_SECRET: "",
-      SPONSOR_SECRET: "",
-      PAYER_SECRET: "",
-      PAY4ALL_OWNER_PASSKEY_HEX: "",
-    },
-    port
-  );
-  try {
-    await waitForHealth(port);
-    const boot = await fetch(`http://127.0.0.1:${port}/api/session`);
-    const cookie = (boot.headers.getSetCookie?.() || []).find((value) => value.startsWith("pay4all_session="))?.split(";")[0] || "";
-    const res = await fetch(`http://127.0.0.1:${port}/api/invoices`, {
+test("legacy signing keys and owner headers cannot bypass a workspace passkey", async (t) => {
+  const port = 3464,
+    child = startServer(
+      { PAYLLAR_OWNER_PASSKEY_HEX: PASSKEY_HEX, OWNER_SECRET: Keypair.random().secret() },
+      port,
+    );
+  t.after(() => stopServer(child));
+  await waitForHealth(port);
+  const root = "http://127.0.0.1:" + port;
+  for (const path of ["prepare", "approve", "submit", "fund", "deposit", "setup"]) {
+    const res = await fetch(root + "/api/" + path, {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        cookie,
-        "x-pay4all-session": "sandboxtestsession",
-      },
-      body: JSON.stringify({ customer: "Ada", amountXlm: 12, memoNote: "Test" }),
+      headers: { "content-type": "application/json", origin: root, "x-payllar-session": "owner" },
+      body: "{}",
     });
-    assert.notEqual(res.status, 403);
-  } finally {
-    stopServer(child);
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /sign in/);
   }
 });
-
-test("live write routes return 403 for non-owner callers", async () => {
-  const port = 3462;
-  const child = startServer(
-    {
-      CURSOR_APP_ID: "test-app",
-      OWNER_SECRET: Keypair.random().secret(),
-      SPONSOR_SECRET: Keypair.random().secret(),
-      PAYER_SECRET: Keypair.random().secret(),
-      PAY4ALL_OWNER_PASSKEY_HEX: PASSKEY_HEX,
-      PAY4ALL_OWNER_EMAIL: "owner@example.com",
-      PAY4ALL_OWNER_USER_ID: "99",
-    },
-    port
-  );
-  try {
-    await waitForHealth(port);
-    const health = await fetch(`http://127.0.0.1:${port}/api/health`).then((res) => res.json());
-    assert.equal(health.writeEnabled, true);
-
-    const routes = [
-      "/api/splits",
-      "/api/workspace",
-      "/api/guardian/freeze",
-      "/api/guardian/recover",
-      "/api/oracles/simulate-bad",
-      "/api/invoices/1001/pay",
-      "/api/invoices/1001/void",
-      "/api/vault/transfer",
-      "/api/safety/limit",
-      "/api/passkey/verify",
-    ];
-    for (const route of routes) {
-      const res = await post(port, route);
-      assert.equal(res.status, 403, `${route} should reject a non-owner`);
-    }
-  } finally {
-    stopServer(child);
-  }
-});
-
-test("live writes fail closed when owner identity is not configured", async () => {
-  const port = 3463;
-  const child = startServer(
-    {
-      CURSOR_APP_ID: "test-app",
-      OWNER_SECRET: Keypair.random().secret(),
-      SPONSOR_SECRET: Keypair.random().secret(),
-      PAYER_SECRET: Keypair.random().secret(),
-      PAY4ALL_OWNER_PASSKEY_HEX: PASSKEY_HEX,
-      PAY4ALL_OWNER_EMAIL: "",
-      PAY4ALL_OWNER_USER_ID: "",
-    },
-    port
-  );
-  try {
-    await waitForHealth(port);
-    const res = await post(port, "/api/splits");
-    assert.equal(res.status, 403);
-  } finally {
-    stopServer(child);
+test("unconfigured workspaces cannot authorize a payout or replay a test payment", async (t) => {
+  const port = 3465,
+    child = startServer({}, port);
+  t.after(() => stopServer(child));
+  await waitForHealth(port);
+  const root = "http://127.0.0.1:" + port;
+  const { cookie } = await testPasskey(port)("register");
+  for (const path of ["prepare", "approve", "submit", "checkout/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/submit"]) {
+    const res = await fetch(root + "/api/" + path, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: root, cookie },
+      body: '{"kind":"Run","id":"old"}',
+    });
+    assert.equal(res.status, 400);
   }
 });

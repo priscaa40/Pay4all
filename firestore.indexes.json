@@ -1,0 +1,7 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    { "collectionGroup": "payllar_workspaces", "fieldPath": "payload", "indexes": [] },
+    { "collectionGroup": "payllar_browserSessions", "fieldPath": "expiresAt", "indexes": [] }
+  ]
+}

@@ -1,3 +1,5 @@
+import { Keypair, Networks } from "@stellar/stellar-sdk";
+import { testPasskey } from "./test/passkey.js";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -28,8 +30,8 @@ function startServer(port: number): ChildProcess {
       OWNER_SECRET: "",
       SPONSOR_SECRET: "",
       PAYER_SECRET: "",
-      PAY4ALL_OWNER_PASSKEY_HEX: "",
-      PAY4ALL_STORE_PATH: `/tmp/pay4all-api-${port}.json`,
+      PAYLLAR_OWNER_PASSKEY_HEX: "",
+      PAYLLAR_STORE_PATH: `/tmp/payllar-api-${port}.json`,
     },
     stdio: "ignore",
     detached: true,
@@ -45,156 +47,6 @@ function stopServer(child: ChildProcess) {
   }
 }
 
-const cookieJars = new Map<string, string>();
-
-function rememberCookie(session: string, res: Response) {
-  const cookies = typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [];
-  const match = cookies.find((value) => value.startsWith("pay4all_session="));
-  if (match) cookieJars.set(session, match.split(";")[0]);
-}
-
-async function api(port: number, path: string, session: string, init: RequestInit = {}) {
-  const headers = new Headers(init.headers || {});
-  headers.set("x-pay4all-session", session);
-  const cookie = cookieJars.get(session);
-  if (cookie) headers.set("cookie", cookie);
-  if (init.body && !headers.has("content-type")) headers.set("content-type", "application/json");
-  const res = await fetch(`http://127.0.0.1:${port}${path}`, { ...init, headers });
-  rememberCookie(session, res);
-  const data = await res.json().catch(() => ({}));
-  return { res, data };
-}
-
-test("practice workspace APIs cover invoices, vault, refunds, links, recovery, and CSV", async () => {
-  const port = 3471;
-  const session = `apitest${Date.now()}`;
-  const child = startServer(port);
-  try {
-    await waitForHealth(port);
-    const setup = await api(port, "/api/workspace", session, {
-      method: "POST",
-      body: JSON.stringify({
-        businessName: "Northstar",
-        wallets: {
-          main: "GDTV4UQMXZIF6PZ2G7454A2ADRX4T7RE4DTFRCUHOJUYOMZTJRPKVEVB",
-          tax: "GDAPESGGIBQLS3GKFRAHFLHH34LXRA6UBLTPOWKTRF7ZPIMIOAF24MSP",
-          partner: "GCNX37NS3AICC6USQBTOSOKXO54GOQUEMWXGZYQAY7DLDAUIMJU7OQ3A",
-        },
-        shares: { main: 70, tax: 20, partner: 10 },
-      }),
-    });
-    assert.equal(setup.res.status, 200);
-    assert.ok(String(setup.data.recoveryKey || "").startsWith("P4A-"));
-
-    const created = await api(port, "/api/invoices", session, {
-      method: "POST",
-      body: JSON.stringify({ customer: "Ada", localAmount: 20, currency: "USD", memoNote: "Design" }),
-    });
-    assert.equal(created.res.status, 200);
-    assert.ok(created.data.checkoutToken);
-    assert.ok(created.data.checkoutPath);
-
-    const checkout = await fetch(`http://127.0.0.1:${port}/api/checkout/${created.data.checkoutToken}`).then((res) => res.json());
-    assert.equal(checkout.businessName, "Northstar");
-    assert.equal(checkout.splitRules, undefined);
-    assert.equal(checkout.wallets, undefined);
-    assert.equal(checkout.invoice.allocations, undefined);
-    assert.equal(checkout.invoice.splitRules, undefined);
-
-    const paid = await fetch(`http://127.0.0.1:${port}/api/checkout/${created.data.checkoutToken}/pay`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({}),
-    });
-    assert.equal(paid.status, 200);
-
-    const refund = await api(port, `/api/invoices/${created.data.invoice.id}/refund`, session, { method: "POST", body: "{}" });
-    assert.equal(refund.res.status, 200);
-
-    const second = await api(port, "/api/invoices", session, {
-      method: "POST",
-      body: JSON.stringify({ customer: "Bea", localAmount: 15, currency: "USD" }),
-    });
-    const voided = await api(port, `/api/invoices/${second.data.invoice.id}/void`, session, { method: "POST", body: "{}" });
-    assert.equal(voided.res.status, 200);
-
-    const link = await api(port, "/api/links", session, {
-      method: "POST",
-      body: JSON.stringify({ title: "1-Hour Consultation", localAmount: 50, currency: "USD" }),
-    });
-    assert.equal(link.res.status, 200);
-    const linkPay = await fetch(`http://127.0.0.1:${port}/api/checkout/${link.data.checkoutToken}/pay`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ customer: "Cara" }),
-    });
-    const linkBody = await linkPay.json().catch(() => ({}));
-    assert.equal(linkPay.status, 200, linkBody.error || "link pay failed");
-    assert.equal(linkBody.outcome?.allocations, undefined);
-    assert.equal(linkBody.checkout?.invoice?.allocations, undefined);
-
-    const fill = await api(port, "/api/vault/fill", session, { method: "POST", body: "{}" });
-    assert.equal(fill.res.status, 200);
-
-    const freeze = await api(port, "/api/guardian/freeze", session, { method: "POST", body: JSON.stringify({ reason: "LOSTKEY" }) });
-    assert.equal(freeze.res.status, 200);
-    const badRecover = await api(port, "/api/guardian/recover", session, {
-      method: "POST",
-      body: JSON.stringify({ recoveryKey: "NOPE" }),
-    });
-    assert.equal(badRecover.res.status, 400);
-    const recover = await api(port, "/api/guardian/recover", session, {
-      method: "POST",
-      body: JSON.stringify({ recoveryKey: setup.data.recoveryKey }),
-    });
-    assert.equal(recover.res.status, 200);
-
-    const csv = await fetch(`http://127.0.0.1:${port}/api/export.csv`, {
-      headers: { cookie: cookieJars.get(session) || "" },
-    });
-    assert.equal(csv.status, 200);
-    const text = await csv.text();
-    assert.match(text, /invoice/);
-
-    const state = await api(port, "/api/state", session);
-    assert.ok(Array.isArray(state.data.activity));
-    assert.ok(state.data.activity.length > 0);
-    assert.equal(state.data.balances.customer !== undefined, true);
-    assert.equal(created.data.checkoutPath, `/pay/${created.data.checkoutToken}`);
-  } finally {
-    stopServer(child);
-  }
-});
-
-test("workspace split shares must add up to exactly 100%", async () => {
-  const port = 3472;
-  const session = `splittest${Date.now()}`;
-  const child = startServer(port);
-  try {
-    await waitForHealth(port);
-    const rejected = await api(port, "/api/workspace", session, {
-      method: "POST",
-      body: JSON.stringify({
-        businessName: "Northstar",
-        wallets: {
-          main: "GDTV4UQMXZIF6PZ2G7454A2ADRX4T7RE4DTFRCUHOJUYOMZTJRPKVEVB",
-          tax: "GDAPESGGIBQLS3GKFRAHFLHH34LXRA6UBLTPOWKTRF7ZPIMIOAF24MSP",
-          partner: "GCNX37NS3AICC6USQBTOSOKXO54GOQUEMWXGZYQAY7DLDAUIMJU7OQ3A",
-        },
-        shares: { main: 70, tax: 20, partner: 30 },
-      }),
-    });
-    assert.equal(rejected.res.status, 400);
-    assert.match(String(rejected.data.error || ""), /100%/);
-
-    const state = await api(port, "/api/state", session);
-    assert.equal(state.data.setupComplete, false);
-    assert.notEqual(state.data.splitRules?.[2]?.bps, 3000);
-  } finally {
-    stopServer(child);
-  }
-});
-
 test("SPA fallback serves index.html for app routes and static icons", async () => {
   const publicDir = resolve(process.cwd(), "public");
   const indexPath = resolve(publicDir, "index.html");
@@ -202,7 +54,7 @@ test("SPA fallback serves index.html for app routes and static icons", async () 
   mkdirSync(publicDir, { recursive: true });
   const createdIndex = !existsSync(indexPath);
   const createdFavicon = !existsSync(faviconPath);
-  if (createdIndex) writeFileSync(indexPath, "<!doctype html><title>Pay4All</title><div id='root'></div>");
+  if (createdIndex) writeFileSync(indexPath, "<!doctype html><title>Payllar</title><div id='root'></div>");
   if (createdFavicon) writeFileSync(faviconPath, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
 
   const port = 3473;
@@ -213,7 +65,7 @@ test("SPA fallback serves index.html for app routes and static icons", async () 
       const res = await fetch(`http://127.0.0.1:${port}${path}`);
       assert.equal(res.status, 200, path);
       const text = await res.text();
-      assert.match(text, /Pay4All|root/);
+      assert.match(text, /Payllar|root/);
     }
     const health = await fetch(`http://127.0.0.1:${port}/api/health`);
     assert.equal(health.status, 200);
@@ -221,5 +73,53 @@ test("SPA fallback serves index.html for app routes and static icons", async () 
     assert.equal(icon.status, 200);
   } finally {
     stopServer(child);
+  }
+});
+
+test("a new business has a real passkey but no preselected wallet or synthetic balance", async (t) => {
+  const port = 3474,
+    child = startServer(port);
+  t.after(() => stopServer(child));
+  await waitForHealth(port);
+  const key = testPasskey(port);
+  const { result, cookie } = await key("register");
+  assert.equal(result.setupComplete, false);
+  assert.equal(result.wallets, undefined);
+  const root = "http://127.0.0.1:" + port;
+  const before = await fetch(root + "/api/state", { headers: { cookie } });
+  assert.deepEqual(await before.json(), { name: "Northstar" });
+  const reentry = await key("signin");
+  assert.equal(reentry.result.credentialIdHex, result.credentialIdHex);
+  const signout = await fetch(root + "/api/session/reset", {
+    method: "POST",
+    headers: { cookie, origin: root, "content-type": "application/json" },
+    body: "{}",
+  });
+  assert.equal(signout.status, 200);
+  assert.equal((await fetch(root + "/api/state", { headers: { cookie } })).status, 401);
+});
+
+test("the published API exposes neither the legacy payment endpoint nor simulated funds", async (t) => {
+  const port = 3475,
+    child = startServer(port);
+  t.after(() => stopServer(child));
+  await waitForHealth(port);
+  const root = "http://127.0.0.1:" + port;
+  const health = await (await fetch(root + "/api/health")).json();
+  assert.equal(health.mode, "testnet");
+  const { cookie } = await testPasskey(port)("register");
+  for (const path of [
+    "checkout/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pay",
+    "vault/fill",
+    "oracles/simulate-bad",
+    "recurring/1/simulate-due",
+    "invoices/1/refund",
+  ]) {
+    const r = await fetch(root + "/api/" + path, {
+      method: "POST",
+      headers: { cookie, origin: root, "content-type": "application/json" },
+      body: "{}",
+    });
+    assert.equal(r.status, 404);
   }
 });

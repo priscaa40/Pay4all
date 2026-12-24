@@ -1,196 +1,270 @@
-# Pay4All
+# Payllar
 
-**Passkey business checkout, automatic payment splits, recurring payouts, multi-oracle price safety, and post-quantum emergency recovery on Stellar Protocol 30.**
+**Get paid. Manage your money. Pay others.**
 
-Pay4All is a Stellar Protocol 30 ("Bell") Soroban app with a dark smoked Liquid Glass web workspace. Merchants sign in with Face ID or a fingerprint, create invoices, share a private customer checkout, and keep business money organized across four wallets.
+[**Launch Payllar ↗**](https://payllar.web.app) · [Stellar Testnet](https://stellar.expert/explorer/testnet) · [View a transaction](https://stellar.expert/explorer/testnet/tx/29307b49a7b1333d6f0b5e68cd37cf51160732e9351672f3223ac7576d2879cf)
 
----
+Payllar is a business payment platform built on Stellar that helps freelancers, small businesses and teams collect payments, automatically distribute earnings, save towards financial goals and manage outgoing payments.
 
-## What Pay4All Does
+Business owners can create a wallet, sign in and authorize transactions using Face ID, Touch ID or their device passcode. Payllar also covers Stellar network fees for businesses and their customers.
 
-Freelancers, agencies, and small businesses that invoice in crypto still run into four everyday problems:
+## Why Payllar?
 
-1. **Messy payment matching** — one shared wallet address mixes customer payments unless every invoice uses a separate contract or a fragile memo.
-2. **Manual accounting and payouts** — owners still split each payment into operating cash, tax, and partner shares, then send recurring contractor or family transfers by hand.
-3. **Single-oracle price risk** — trusting one price feed leaves automated settlement exposed to a bad tick or a manipulated quote.
-4. **Lost keys and future quantum risk** — losing a phone or signing key can lock the treasury, with no future-proof emergency freeze.
+Getting paid is only one part of running a business.
 
-Pay4All puts those pieces in one Protocol 30 router and a Passkey-ready workspace:
+Every payment received may have several commitments attached to it. A percentage belongs to a business partner, another goes towards operating expenses, and some needs to be saved for future purchases.
 
-- **Protocol 30 Muxed Contract Addresses (`W...`)**: each invoice gets a unique `W...` deposit address that encodes `(router_contract_id, invoice_id)` on one deployed router.
-- **Atomic auto-split settlement**: paying an invoice splits funds in one transaction (for example **70% Business / 20% Tax / 10% Partner**).
-- **Scheduled recurring payouts**: daily, weekly, or monthly payouts from the Payout Vault, gated by freeze and price-safety checks.
-- **3-feed multi-oracle price guard and on-chain circuit breaker**: three SEP-40 `lastprice()` reads, an exact median, stale and >5% outlier rejection, and a circuit breaker that blocks settlement with 0 funds moved.
-- **Protocol 30 native post-quantum freeze and recovery (`ml_dsa_44_verify`)**: a backup guardian holds a **NIST FIPS 204 ML-DSA-44** key (1,312-byte public key, 2,420-byte signature) verified by Soroban `env.crypto().ml_dsa_44_verify`.
-- **Passkey (`secp256r1`) and fee-sponsored UX**: WebAuthn P-256 Passkeys can be registered on-chain (`env.crypto().secp256r1_verify`), and Testnet writes can be wrapped in Stellar **Fee-Bump Transactions** so the end user pays 0 XLM in network fees.
+Payllar lets businesses decide where their money should go before it arrives.
 
----
+For example, a business receiving 1,000 XLM could automatically distribute it like this.
 
-## The Workspace
+| Destination | Allocation | Amount |
+|---|---:|---:|
+| Available balance | 60% | 600 XLM |
+| Business partner | 20% | 200 XLM |
+| Equipment reserve | 15% | 150 XLM |
+| Emergency reserve | 5% | 50 XLM |
 
-The merchant app uses a desktop sidebar and a mobile bottom tab bar for **Home**, **Invoices**, **Payouts**, **Safety**, and **Settings**. Each screen has its own URL. The UI is a dark smoked Liquid Glass layout with charcoal translucent panels, white text, and thin hairline rims.
+The customer makes one payment. The smart contract handles the entire distribution in a single transaction.
 
-- **Passkey / Face ID sign-in**: create or reopen a workspace with Face ID or a fingerprint. No password.
-- **Four business wallets**: **Business**, **Tax**, **Partner**, and **Payout Vault**. Home and Settings show these balances and recent cash flow.
-- **Invoices**: create a request in **USD**, **GBP**, **EUR**, or **NGN**. Pay4All converts the local amount to XLM at the live median price. Optional due dates, notes, saved customers, and a custom split for that invoice.
-- **Private Customer Checkout**: each invoice or reusable payment link opens `/pay/<token>` with a scannable SVG QR code, local currency plus live XLM, **Connect Wallet**, then **Approve & Pay**. After payment, the customer can print or save a receipt.
-- **Payment links**: reusable checkout links for a named offer, with a payment count.
-- **Invoice actions**: copy a checkout link or reminder, cancel / void an unpaid invoice, or refund a paid invoice.
-- **CSV Tax & Payment Report**: export invoices, payouts, and wallet activity from Settings.
-- **Payouts**: schedule a payout, save contacts, transfer from Business to the Payout Vault, pause, edit, or cancel a schedule, and send when the payout is due.
-- **Payout spending limit**: Safety stores a max single-payout limit. Sending above that limit asks for confirmation.
-- **Emergency Freeze + offline Recovery Key**: freeze pauses payouts and settings while customers can still pay invoices. Recover with the saved recovery key.
+## Features
 
----
+- **Passkey authentication** — Create a wallet and authorize transactions using your device's existing security features.
+- **Invoices and payment links** — Create personalized invoices or reusable payment links with shareable URLs and QR codes.
+- **Automatic payment splits** — Distribute incoming payments across multiple recipients and reserves.
+- **Reserves and savings goals** — Create named reserves, set targets and automatically save a percentage of incoming payments. Choose whether contributions stop, continue or refill after spending.
+- **Scheduled payments** — Authorize recurring payments once and have them execute automatically from your available balance or a selected reserve.
+- **Customer management** — Save customer details and reuse them when creating invoices.
+- **Sponsored transaction fees** — Payllar covers Stellar network fees for businesses and customers.
+- **Account recovery** — Protect access to your wallet with a recovery file and emergency freeze functionality.
+- **Transaction history** — Track payments and transfers, verify transactions on Stellar and export records as CSV.
 
-## Live Stellar Testnet Deployment (Verified)
+## How to run
 
-All contracts below are compiled, deployed, and verified on **Stellar Testnet** (manifest in [`deployments/testnet.json`](./deployments/testnet.json)):
+### Try the live application
 
-| Contract | Testnet Contract ID | Explorer |
-| --- | --- | --- |
-| **Pay4AllRouter** | `CDMGQRUTM6CE3QHVPW5KONE3CVQFNJVPKWRMVUGNBYQ27D32KFAZYMYP` | [Stellar Expert ↗](https://stellar.expert/explorer/testnet/contract/CDMGQRUTM6CE3QHVPW5KONE3CVQFNJVPKWRMVUGNBYQ27D32KFAZYMYP) |
-| **Price Feed #1 (Reflector-compat SEP-40)** | `CDJDAAEYWRLQJOKKHXFU2YKRC3D7Q3HBAPAQG5E4VYGCK2DKEQ4KNU2K` | [Stellar Expert ↗](https://stellar.expert/explorer/testnet/contract/CDJDAAEYWRLQJOKKHXFU2YKRC3D7Q3HBAPAQG5E4VYGCK2DKEQ4KNU2K) |
-| **Price Feed #2 (RedStone-compat SEP-40)** | `CCD2AE5U6AIYVT5YSTMSC4PIN6AFJBLXVP3UCY4CJKW3LXJJZXAIRH75` | [Stellar Expert ↗](https://stellar.expert/explorer/testnet/contract/CCD2AE5U6AIYVT5YSTMSC4PIN6AFJBLXVP3UCY4CJKW3LXJJZXAIRH75) |
-| **Price Feed #3 (Pyth-compat SEP-40)** | `CDZDMHMXDOSKW664QNWWENBLI73SYBTAJSDWXKB4YQD6TTWGQMV2XUCV` | [Stellar Expert ↗](https://stellar.expert/explorer/testnet/contract/CDZDMHMXDOSKW664QNWWENBLI73SYBTAJSDWXKB4YQD6TTWGQMV2XUCV) |
-| **Native XLM SAC (Settlement Token)** | `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` | [Stellar Expert ↗](https://stellar.expert/explorer/testnet/contract/CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC) |
+**[https://payllar.web.app](https://payllar.web.app)**
 
-### Real End-to-End Testnet Transaction Proofs
+Payllar currently runs on Stellar Testnet. All payments, transfers and scheduled transactions execute on the network using test XLM.
 
-| Flow | Fee Sponsored | Transaction Hash |
-| --- | --- | --- |
-| **1. Create Invoice #1001** (100 XLM, `W...` muxed address `WDMGQR...5E3PI`) | Yes (Fee-Bump) | [`b0eb1cc8...29a2938` ↗](https://stellar.expert/explorer/testnet/tx/b0eb1cc82b73b7b69dd909a4c0bc8fb25b566ec60300ec228fb4caefc29a2938) |
-| **2. Pay Invoice #1001 via `W...` Muxed Address -> Atomic 70/20/10 Split** | Yes (Fee-Bump) | [`da2f6789...d41c814` ↗](https://stellar.expert/explorer/testnet/tx/da2f6789b790cdde5f3a441f51057a29aabda2f92c2e85f51683f484ed41c814) |
-| **3. Simulate +25% Oracle Outlier ($1.25 on Feed #3)** | Direct | [`9c73ba87...4462f0e` ↗](https://stellar.expert/explorer/testnet/tx/9c73ba87422309f24dff366a0ff2bb16dd4729af0b5f4f9869c2adc424462f0e) |
-| **4. On-Chain Circuit Breaker Trips (`OUTLIER`) & Blocks Invoice #1002 (0 XLM moved)** | Yes (Fee-Bump) | [`3c781aed...7bbd388` ↗](https://stellar.expert/explorer/testnet/tx/3c781aed5eb07479a195788494feddb7178d67e832c74f1a3481c80517bbd388) |
-| **5. Restore Feed #3 & Reset On-Chain Circuit Breaker** | Yes (Fee-Bump) | [`e82b63f1...ae09c48` ↗](https://stellar.expert/explorer/testnet/tx/e82b63f180338393737585021b364cfef0e4967d24c6c4750e82b6880ae09c48) |
-| **6. Settle Invoice #1002 After Reset (50 XLM -> 35/10/5 Split)** | Yes (Fee-Bump) | [`99dbbc17...f0bee8b` ↗](https://stellar.expert/explorer/testnet/tx/99dbbc17b2ffd95b295a7c4ab57f25c49e966a899d89d3e968083e885f0bee8b) |
-| **7. Execute Scheduled Recurring Payout #1 (25 XLM to Contractor)** | Yes (Fee-Bump) | [`120f4b21...74dea58e` ↗](https://stellar.expert/explorer/testnet/tx/120f4b210ec0825a55cb57d4879dacfd3075ac4cb71d4ce53beb073c74dea58e) |
-| **8. Protocol 30 Post-Quantum ML-DSA-44 Emergency Freeze (2420B sig)** | Direct | [`951d3a26...801bb2b` ↗](https://stellar.expert/explorer/testnet/tx/951d3a2604ebbbedf79615032c01378f63de7965a27cd56388c6830d6801bb2b) |
-| **9. Protocol 30 Post-Quantum ML-DSA-44 Owner Recovery & Unfreeze** | Direct | [`601f3d69...bbf6dc58` ↗](https://stellar.expert/explorer/testnet/tx/601f3d696f193a7c49515ff8389cdc82fe0885e562ca7c67a5b41c7dbbf6dc58) |
+You do not need an existing Stellar wallet to get started.
 
----
+1. Select **Get started with Face ID** and enter your business name.
+2. Create a passkey using your device's preferred authentication method.
+3. Choose **Create a Payllar wallet** or provide your existing Stellar Testnet receiving address.
+4. Configure your payment split and authorize it with your passkey.
+5. Navigate to **Payments** and create an invoice or payment link.
+6. Open the checkout link and select **Pay with a test wallet** or connect your own Testnet wallet.
+7. Complete the payment and return to your dashboard to see how the funds were distributed.
 
-## How to Run
+You can also create reserves, schedule payments and inspect individual transactions through the Stellar explorer.
 
-### Prerequisites
+We recommend using Chrome or another browser with passkey support.
 
-- **Node.js 22+**
-- **Rust**, the `wasm32v1-none` target, and **Stellar CLI** are optional. Install them only if you need to recompile or redeploy the Soroban contracts.
+### Run locally
 
-### Local start
+#### Prerequisites
+
+- Node.js 22 or later
+- npm
+- Git
+- An internet connection
+- A browser that supports WebAuthn passkeys
+
+#### Installation
 
 ```bash
-npm install && npm run build && npm start
+git clone https://github.com/priscaa40/Payllar.git
+cd Payllar
 ```
 
-Open **http://localhost:3000**. The production server serves the built workspace and `/api/*` together. It reads live Stellar Testnet state from `https://soroban-testnet.stellar.org` using the public IDs in `deployments/testnet.json`.
-
-If write keys are not configured, the workspace runs in **Practice mode**. Actions use test money, persist with the workspace, and do not move Testnet funds.
-
-### Local development
+Install the backend and frontend dependencies.
 
 ```bash
-./scripts/demo.sh
+npm ci
+npm ci --prefix web
 ```
 
-Open **http://localhost:5173**. The Vite workspace proxies `/api` to the Express server on port 3000.
-
-### Environment variables
-
-Copy [`.env.example`](./.env.example) to `.env` only when you need live Testnet writes. Names and purpose only:
-
-| Variable | Purpose |
-| --- | --- |
-| `PORT` | HTTP port for `npm start` (defaults to `3000`) |
-| `HOST` | Bind address (defaults to `0.0.0.0`) |
-| `STELLAR_RPC_URL` | Soroban RPC endpoint (defaults to Stellar Testnet) |
-| `ROUTER_CONTRACT_ID` | Pay4All router contract ID |
-| `TOKEN_SAC_ID` | Native XLM SAC contract ID |
-| `FEED_1_ID` | Price feed #1 contract ID |
-| `FEED_2_ID` | Price feed #2 contract ID |
-| `FEED_3_ID` | Price feed #3 contract ID, used for admin price updates |
-| `OWNER_SECRET` | Testnet owner signing key for live writes |
-| `SPONSOR_SECRET` | Testnet fee-bump sponsor signing key |
-| `PAYER_SECRET` | Testnet payer signing key for live invoice settlement |
-| `MAIN_WALLET_PUBLIC` | Public Business wallet address |
-| `TAX_WALLET_PUBLIC` | Public Tax wallet address |
-| `PARTNER_WALLET_PUBLIC` | Public Partner wallet address |
-| `CONTRACTOR_WALLET_PUBLIC` | Public payout recipient address used by practice helpers |
-| `PQ_GUARDIAN_SECRET_HEX` | ML-DSA-44 guardian secret used for live freeze and recovery |
-| `PQ_GUARDIAN_PUBLIC_HEX` | ML-DSA-44 guardian public key |
-| `PAY4ALL_OWNER_PASSKEY_HEX` | Uncompressed P-256 owner passkey that must sign live-write challenges |
-| `PAY4ALL_OWNER_EMAIL` | Verified owner email required for live writes on a hosted app |
-| `PAY4ALL_OWNER_USER_ID` | Verified owner user id required for live writes on a hosted app |
-| `PAY4ALL_STORE_PATH` | Disk path for persisted practice workspaces |
-
-Never commit `.env` or any Stellar secret key (`S...`) or ML-DSA private key.
-
-### Optional contract and Testnet commands
+Start the application.
 
 ```bash
-npm run contracts:test      # Run the Soroban unit and integration tests
-npm run contracts:build     # Compile release wasm32v1-none contracts
-npm run deploy:testnet      # Fund Testnet accounts, deploy contracts, run live proofs, write local .env
-npm test                    # Run the Node API and workspace tests
+npm run dev
 ```
 
-`npm run deploy:testnet` needs Rust and the Stellar CLI. After a fresh deploy, `npm run demo` starts the API and the Vite workspace together.
+Open [http://localhost:5173](http://localhost:5173).
 
-### Render
+The frontend runs on port `5173` and the API runs on port `3000`.
 
-[`render.yaml`](./render.yaml) defines a free Node web service named `pay4all`. Connect the `main` branch on Render and deploy. The service builds with `npm install && npm run build` and starts with `npm start` on Node 22.
+#### Environment variables
 
----
+No environment variables, API keys or private wallet credentials are required to run the application locally.
 
-## Architecture
+The application connects directly to Stellar Testnet and uses the deployed business contract code. Test accounts are funded through Stellar Friendbot.
 
+Optional configuration is available in `.env.example`.
+
+| Variable | Purpose | Default |
+|---|---|---|
+| `PORT` | Backend server port | `3000` |
+| `PAYLLAR_STORE_PATH` | Local workspace storage | `/tmp/payllar-workspaces.json` |
+
+Create a new passkey when running locally. Passkeys registered on the hosted application are associated with its domain.
+
+## How Payllar uses Stellar
+
+### Smart contract wallets
+
+Each business has its own Soroban smart contract. The contract manages payment instructions, balances, reserves, scheduled payments and recovery.
+
+Business owners authorize sensitive operations using WebAuthn passkeys. The contract verifies their P-256 signatures on-chain.
+
+Businesses can also receive payments directly into an existing Stellar wallet.
+
+### Payment settlement
+
+Businesses can create invoices and payment links denominated in XLM, USD, EUR, GBP or NGN.
+
+For local currency pricing, Payllar calculates the current XLM equivalent at checkout. The customer reviews the exact amount before authorizing payment.
+
+**All payments settle in native XLM.** Local currencies are used for pricing and displaying equivalent values.
+
+### Automated payments
+
+Business owners approve the recipient, amount, frequency and funding source of a scheduled payment once.
+
+A scheduler triggers the payment when it becomes due. The smart contract enforces the approved instructions and prevents duplicate execution.
+
+If the selected balance is insufficient, the payment is skipped. Funds in other balances remain untouched.
+
+### Transaction fee sponsorship
+
+Payllar uses dedicated sponsorship accounts and Stellar fee-bump transactions to cover network fees. Customer test wallets and fee sponsorship accounts are separate.
+
+### Account security and recovery
+
+Owners can freeze their Payllar account with a passkey to stop payments and scheduled transfers. They can also create a recovery file in the browser and store it offline.
+
+If the owner loses their passkey, the browser uses the recovery file to sign a request to replace it. The contract verifies the ML-DSA-44 signature, registers the new passkey and unfreezes the account. The recovery key works once. Create a fresh recovery file after regaining access.
+
+## Verify on Stellar
+
+The following transactions were executed on Stellar Testnet through Payllar.
+
+| Transaction | Explorer |
+|---|---|
+| Invoice priced at $500 and settled in 4,398.6979854 XLM | [View transaction ↗](https://stellar.expert/explorer/testnet/tx/29307b49a7b1333d6f0b5e68cd37cf51160732e9351672f3223ac7576d2879cf) |
+| First payment through a reusable payment link | [View transaction ↗](https://stellar.expert/explorer/testnet/tx/d139edfe3523310019be8a2b88095de458f92eb5005a6d98f5f47023b3d72d1b) |
+| Second payment through the same payment link | [View transaction ↗](https://stellar.expert/explorer/testnet/tx/257d6cceed00e660ac8c520861b7f13c5f5f2656b7bc1236ef764682ec50cda8) |
+| Automatic scheduled payment from a reserve | [View transaction ↗](https://stellar.expert/explorer/testnet/tx/84d8ae90f7fba32c8385e0acd94d7e19feb09b624081e03ef73a02eb76af415d) |
+| Automatic replenishment of a savings goal | [View transaction ↗](https://stellar.expert/explorer/testnet/tx/20edb1913729bd20dafe9084ecf1c1483eb67beefbb615cf03adc991a74849b7) |
+
+### Freeze and recovery
+
+The [recovery check](scripts/check-recovery.ts) used a [separate Testnet business](https://stellar.expert/explorer/testnet/contract/CATH7PG5LVYNTGKNYWUMQPMAH5RXZOVDF46HMZ4X6PAZMOMPZJJYEKVF) running the same contract code.
+
+| Check | Stellar Testnet evidence |
+|---|---|
+| Set up the account | [Deploy the business contract](https://stellar.expert/explorer/testnet/tx/839e000a97f160c32ebe1ff524eeb8d05364e67460bbe504fa08629685a1dfe9) · [Register the recovery public key](https://stellar.expert/explorer/testnet/tx/db49fb88b41989c202bfc85b4a59905a5d9a0d4cfed5641d4e445b761703373f) |
+| Freeze the account | [Approve the emergency freeze](https://stellar.expert/explorer/testnet/tx/133d8db9f33676cc1a1a3174bf7b9a6de598df7475dc4ab75d178ace9750dfed) |
+| Replace the owner key | [Recover with ML-DSA-44](https://stellar.expert/explorer/testnet/tx/c095d28e253466fdba353429afe3f334809af035f735e0c8bb90142b4b3c5426) |
+| Confirm access | [Set a 1 XLM reserve transfer limit with the replacement key](https://stellar.expert/explorer/testnet/tx/80d9800b49e920df27c97e2fe8686f3524c1c2e5729692a001880cb67c418a6b) |
+
+The contract rejected the same limit change while frozen and again when signed by the old key after recovery. These checks stopped at Stellar preflight, so they have no transaction hashes.
+
+### Deployment
+
+Each business receives a separate contract address during onboarding. The [deployment manifest](deployments/business.json) identifies the shared [business contract](contracts/business/src/lib.rs) by its WASM hash and upload transaction.
+
+**Business contract WASM hash**
+
+```text
+eb5d1bd2f8039613ad0c351cfed862ce29ef491b462ab802d55d11fe2f012784
 ```
-Pay4all/
+
+## Technology stack
+
+| Component | Technology |
+|---|---|
+| Frontend | React, TypeScript, Vite |
+| Backend | Node.js, Express, TypeScript |
+| Smart contracts | Rust, Soroban |
+| Blockchain | Stellar Testnet |
+| Authentication | WebAuthn, SimpleWebAuthn |
+| Wallet integration | Stellar SDK, Varial |
+| Account recovery | ML-DSA-44 |
+| Database | Cloud Firestore |
+| Hosting | Firebase Hosting, Google Cloud Run |
+| Scheduled execution | Google Cloud Scheduler |
+
+## Project structure
+
+```text
+Payllar/
 ├── contracts/
-│   ├── pay4all_router/      # Protocol 30 Soroban router (MuxedAddress, splits, oracle guard, recurring, ML-DSA-44, secp256r1)
-│   └── price_feed/          # SEP-40 compatible price feed contract (deployed x3 as independent feeds)
-├── server/
-│   ├── stellar.ts           # Shared Protocol 30 SDK helper (W... MuxedContract encoding, Fee-Bump sponsorship, FIPS 204 ML-DSA-44)
-│   ├── sandbox.ts           # Practice-mode workspace, checkout, vault, refunds, and recovery
-│   └── index.ts             # Express API, session binding, and Testnet Fee-Bump sponsor relayer
-├── web/                     # Vite + React + TypeScript workspace with Face ID / Passkey sign-in
-├── scripts/
-│   ├── deploy-testnet.ts    # Friendbot funding, WASM deploy, and live Testnet verification
-│   ├── verify-testnet.ts    # Read-only live Testnet RPC state verifier
-│   └── demo.sh              # Local API + Vite workspace launcher
-├── deployments/
-│   └── testnet.json         # Public deployment manifest and verified tx hashes (no secrets)
-└── render.yaml              # Free Render Node web service for main
+│   ├── business/          Business wallet and payment logic
+│   ├── payllar_router/    Independent payment routing contract
+│   └── price_feed/        Price feed contract
+├── deployments/           Public Testnet deployment information
+├── scripts/               Deployment and verification scripts
+├── server/                API, authentication and transaction services
+├── web/                   Frontend application
+├── firebase.json          Firebase Hosting configuration
+└── package.json           Project scripts and dependencies
 ```
 
----
+The live application uses the business contract for its payment workflows.
 
-## Testnet & Practice Mode
+## Testing
 
-Pay4All talks to **Stellar Protocol 30 Testnet**. The following behavior is implemented in the deployed Soroban contracts and verified by the transactions above:
+Build the application and run the automated tests.
 
-- Protocol 30 `MuxedAddress` (`W...`) parsing and validation inside `pay_invoice`.
-- Atomic multi-bucket token splits through Stellar's native XLM SAC (`token::Client::transfer`).
-- Cross-contract 3-feed SEP-40 `lastprice()` reads, exact median calculation, staleness and outlier checks, and a persistent on-chain circuit breaker.
-- On-chain scheduled recurring payouts with interval enforcement and freeze / breaker gating.
-- Native Protocol 30 **NIST FIPS 204 ML-DSA-44** signature verification (`env.crypto().ml_dsa_44_verify`) for emergency freeze and owner recovery, with replay-protected nonces.
-- Stellar **Fee-Bump Transactions** (`TransactionBuilder.buildFeeBumpTransaction`) that sponsor Testnet network fees.
-- On-chain WebAuthn `secp256r1` Passkey public key registration and native `env.crypto().secp256r1_verify`.
+```bash
+npm run build
+npm test
+```
 
-When `OWNER_SECRET`, `SPONSOR_SECRET`, `PAYER_SECRET`, and `PAY4ALL_OWNER_PASSKEY_HEX` are not all set, the app stays in **Practice mode**. Practice mode is for safe local and public testing:
+Verify the deployed Stellar Testnet contract and recipient accounts.
 
-- The workspace uses test money. Customer checkout can connect a practice wallet, then **Approve & Pay**.
-- Workspace state, invoices, payment links, payouts, and activity persist across reloads.
-- No Testnet funds move.
-- If the browser has no Face ID or fingerprint authenticator, sign-in offers **Continue in practice mode**. Passkeys themselves are WebAuthn `secp256r1` (P-256) credentials.
+```bash
+npm run verify:testnet
+```
 
-The three Testnet price feeds implement SEP-40 `lastprice()` and remain admin-updatable. Safety can raise Feed #3 by 25% with **Test a bad price**, which trips the real on-chain circuit breaker when live writes are enabled, then restore the feed and resume payments. In Practice mode the same controls pause and restore checkout with test prices.
+Run the end-to-end business contract checks against Stellar Testnet.
 
-Live Testnet writes, when configured, also require the configured app owner. Public checkout cannot authorize a live payment.
+```bash
+npm run check:business
+```
 
----
+To verify freezing and recovery independently, run this command from the repository root.
 
-## Acknowledgments
+```bash
+npm run check:recovery
+```
 
-Pay4All was developed by Prisca Chidimma (@priscaa40) with AI coding assistance from Cursor Agent.
+The check deploys a disposable contract on Stellar Testnet and prints the public transaction hashes. It uses temporary signing keys in memory. To try device passkeys, use the [live application](https://payllar.web.app).
+
+Run the Rust contract tests with the Rust toolchain installed.
+
+```bash
+cargo test --workspace
+```
+
+## Current status
+
+Payllar is functional on Stellar Testnet, including passkey authorization, payment collection, automatic splits, savings goals, scheduled payments and transaction fee sponsorship.
+
+The current deployment uses Testnet assets and depends on Stellar Testnet infrastructure and Friendbot availability. Mainnet deployment and production security auditing remain future work.
+
+## Built for
+
+[Stellar Hacks: Full Orbit](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail)
+
+## Author
+
+**Prisca Chidimma** — [@priscaa40](https://github.com/priscaa40)
+
+Developed with AI-assisted coding tools.
+
+## License
+
+Payllar is available under the [MIT License](LICENSE).
