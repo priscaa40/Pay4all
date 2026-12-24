@@ -1,22 +1,24 @@
 # Payllar
 
-**Get paid. Manage your money. Pay others.**
+**Your business has a plan. Now your payments do too.**
 
 [**Launch Payllar ↗**](https://payllar.web.app) · [Stellar Testnet](https://stellar.expert/explorer/testnet) · [View a transaction](https://stellar.expert/explorer/testnet/tx/29307b49a7b1333d6f0b5e68cd37cf51160732e9351672f3223ac7576d2879cf)
 
-Payllar is a business payment platform built on Stellar that helps freelancers, small businesses and teams collect payments, automatically distribute earnings, save towards financial goals and manage outgoing payments.
+Payllar helps freelancers, small businesses and teams collect payments, share revenue, save for expenses and pay the people they work with. It runs on **Stellar Testnet** and settles payments in test XLM.
 
-Business owners can create a wallet, sign in and authorize transactions using Face ID, Touch ID or their device passcode. Payllar also covers Stellar network fees for businesses and their customers.
+Use an existing Stellar wallet or create a Payllar wallet. Customers can pay without a Payllar account, and Payllar covers network fees for both sides.
 
 ## Why Payllar?
 
-Getting paid is only one part of running a business.
+Businesses that accept XLM still need to quote prices in familiar currencies, issue receipts and pay partners and suppliers on time.
 
-Every payment received may have several commitments attached to it. A percentage belongs to a business partner, another goes towards operating expenses, and some needs to be saved for future purchases.
+When invoices, wallet transfers and expenses live in different places, the owner has to match payments to sales, calculate each share and keep track of upcoming bills. The business needs a way to keep paying people when the owner is offline and to recover access if they lose a device.
 
-Payllar lets businesses decide where their money should go before it arrives.
+With Payllar, you decide where money should go before it arrives. You approve how to split each sale and which funds can cover recurring bills. A smart contract on Stellar carries out those instructions.
 
-For example, a business receiving 1,000 XLM could automatically distribute it like this.
+### How one payment can cover several commitments
+
+For example, a studio using a Payllar wallet could split a 1,000 XLM invoice four ways.
 
 | Destination | Allocation | Amount |
 |---|---:|---:|
@@ -25,41 +27,32 @@ For example, a business receiving 1,000 XLM could automatically distribute it li
 | Equipment reserve | 15% | 150 XLM |
 | Emergency reserve | 5% | 50 XLM |
 
-The customer makes one payment. The smart contract handles the entire distribution in a single transaction.
+The customer pays once. The contract distributes all four shares in a single transaction. If the studio uses an external wallet, its 600 XLM goes directly to that address.
 
 ## Features
 
-- **Passkey authentication** — Create a wallet and authorize transactions using your device's existing security features.
-- **Invoices and payment links** — Create personalized invoices or reusable payment links with shareable URLs and QR codes.
-- **Automatic payment splits** — Distribute incoming payments across multiple recipients and reserves.
+- **Passkey authentication** — Sign in and approve instructions with Face ID, a fingerprint or your device PIN.
+- **Invoices and payment links** — Invoice a specific customer or share a reusable link or QR code for repeat sales. Quote in XLM, USD, GBP, EUR or NGN.
+- **Automatic payment splits** — Set a default split and adjust the percentages for a specific invoice or link when needed.
 - **Reserves and savings goals** — Create named reserves, set targets and automatically save a percentage of incoming payments. Choose whether contributions stop, continue or refill after spending.
-- **Scheduled payments** — Authorize recurring payments once and have them execute automatically from your available balance or a selected reserve.
-- **Customer management** — Save customer details and reuse them when creating invoices.
+- **Transfers and scheduled payments** — Pay someone now or approve daily, weekly or monthly payments from your available Payllar balance or a named reserve. See any shortfall before the next payment is due.
+- **Customer management** — Save contact details and see each customer's paid and outstanding invoices.
 - **Sponsored transaction fees** — Payllar covers Stellar network fees for businesses and customers.
-- **Account recovery** — Protect access to your wallet with a recovery file and emergency freeze functionality.
+- **Account recovery** — Freeze your Payllar account in an emergency or use a previously saved recovery file to replace a lost passkey.
 - **Transaction history** — Track payments and transfers, verify transactions on Stellar and export records as CSV.
 
 ## How to run
 
 ### Try the live application
 
-**[https://payllar.web.app](https://payllar.web.app)**
+[Open Payllar](https://payllar.web.app) in a browser that supports passkeys. You can try both sides of a sale using test XLM, even if you don't have a Stellar wallet.
 
-Payllar currently runs on Stellar Testnet. All payments, transfers and scheduled transactions execute on the network using test XLM.
-
-You do not need an existing Stellar wallet to get started.
-
-1. Select **Get started with Face ID** and enter your business name.
-2. Create a passkey using your device's preferred authentication method.
-3. Choose **Create a Payllar wallet** or provide your existing Stellar Testnet receiving address.
-4. Configure your payment split and authorize it with your passkey.
-5. Navigate to **Payments** and create an invoice or payment link.
-6. Open the checkout link and select **Pay with a test wallet** or connect your own Testnet wallet.
-7. Complete the payment and return to your dashboard to see how the funds were distributed.
-
-You can also create reserves, schedule payments and inspect individual transactions through the Stellar explorer.
-
-We recommend using Chrome or another browser with passkey support.
+1. **Set up your business.** Select **Get started with Face ID**, enter your business name and choose **Create passkey**. You can also use a fingerprint or device PIN.
+2. **Choose a receiving wallet.** Select **Use my own wallet** and enter your Stellar Testnet address, or select **Create a Payllar wallet**.
+3. **Set aside 20%.** Turn on **Save a share of each payment**, name the reserve and set its share to **20%**. Leave **80%** for your wallet. Review the split and approve it with your passkey.
+4. **Issue an invoice.** Select **New invoice**, add or select a customer and enter **10 XLM**. Select **Proceed**, review the details and choose **Authorize with passkey**.
+5. **Pay as the customer.** Select **Open checkout**. In the new tab, choose **Pay with a test wallet** and confirm **Pay 10 XLM**. Once the payment is confirmed, select **Print receipt** to keep a copy.
+6. **Check the result.** Return to the business tab and open the paid invoice under **Payments**. You should see **2 XLM** in the reserve and **8 XLM** in your chosen wallet. Select **Paid 10 XLM** to verify the transaction on Stellar.
 
 ### Run locally
 
@@ -118,13 +111,20 @@ Each business has its own Soroban smart contract. The contract manages payment i
 
 Business owners authorize sensitive operations using WebAuthn passkeys. The contract verifies their P-256 signatures on-chain.
 
-Businesses can also receive payments directly into an existing Stellar wallet.
+With either wallet option, the contract manages the business's reserves. If you receive your share in an external wallet, you can move funds into Payllar in two ways.
+
+- To top up your available balance, open **Transfers** and select **Add funds**.
+- To fund a reserve directly, open it under **Reserves**, select **Add money** and choose **External wallet**.
+
+You approve either transfer in your external wallet.
 
 ### Payment settlement
 
 Businesses can create invoices and payment links denominated in XLM, USD, EUR, GBP or NGN.
 
-For local currency pricing, Payllar calculates the current XLM equivalent at checkout. The customer reviews the exact amount before authorizing payment.
+For local currency pricing, Payllar calculates the XLM equivalent at checkout. The customer reviews the original price and the exact XLM amount before authorizing payment.
+
+Each checkout uses a Stellar muxed address that identifies the invoice or payment link. Once Stellar confirms the transaction, Payllar marks the invoice as paid or records a new purchase against the reusable link.
 
 **All payments settle in native XLM.** Local currencies are used for pricing and displaying equivalent values.
 
@@ -132,9 +132,9 @@ For local currency pricing, Payllar calculates the current XLM equivalent at che
 
 Business owners approve the recipient, amount, frequency and funding source of a scheduled payment once.
 
-A scheduler triggers the payment when it becomes due. The smart contract enforces the approved instructions and prevents duplicate execution.
+Cloud Scheduler triggers the hosted payment service. During local development, the API checks for due payments while it is running. The smart contract enforces the approved instructions and prevents duplicate execution.
 
-If the selected balance is insufficient, the payment is skipped. Funds in other balances remain untouched.
+Scheduled payments draw only from the approved Payllar balance or reserve. If that source is short or a reserve payment exceeds the business's transfer limit, the contract skips that payment. It never pulls funds from another balance or an external wallet.
 
 ### Transaction fee sponsorship
 
@@ -142,7 +142,9 @@ Payllar uses dedicated sponsorship accounts and Stellar fee-bump transactions to
 
 ### Account security and recovery
 
-Owners can freeze their Payllar account with a passkey to stop payments and scheduled transfers. They can also create a recovery file in the browser and store it offline.
+Owners can freeze their Payllar account with a passkey to pause checkout, transfers and scheduled payments. External wallets remain under their owners' control.
+
+**Create a recovery file while you still have access and store it securely offline.** Anyone with the file can replace your passkey.
 
 If the owner loses their passkey, the browser uses the recovery file to sign a request to replace it. The contract verifies the ML-DSA-44 signature, registers the new passkey and unfreezes the account. The recovery key works once. Create a fresh recovery file after regaining access.
 
@@ -191,8 +193,9 @@ eb5d1bd2f8039613ad0c351cfed862ce29ef491b462ab802d55d11fe2f012784
 | Blockchain | Stellar Testnet |
 | Authentication | WebAuthn, SimpleWebAuthn |
 | Wallet integration | Stellar SDK, Varial |
+| Exchange rates | Coinbase, Kraken, Bitstamp and Frankfurter |
 | Account recovery | ML-DSA-44 |
-| Database | Cloud Firestore |
+| Workspace storage | Cloud Firestore when hosted, a local JSON file during development |
 | Hosting | Firebase Hosting, Google Cloud Run |
 | Scheduled execution | Google Cloud Scheduler |
 
@@ -216,32 +219,30 @@ The live application uses the business contract for its payment workflows.
 
 ## Testing
 
-Build the application and run the automated tests.
+Build the application before running the tests so the HTTP checks can serve the compiled web app.
 
 ```bash
 npm run build
 npm test
 ```
 
-Verify the deployed Stellar Testnet contract and recipient accounts.
+The Firestore integration test runs when `FIRESTORE_EMULATOR_HOST` points to a running local emulator, such as `127.0.0.1:8787`. Otherwise, the suite skips that test.
+
+Verify the deployed contract code and recipient accounts on Stellar Testnet without submitting transactions.
 
 ```bash
 npm run verify:testnet
 ```
 
-Run the end-to-end business contract checks against Stellar Testnet.
+The next two checks each deploy a disposable business contract on Stellar Testnet. They use temporary signing keys and print public transaction hashes.
 
 ```bash
+# Payments, reserves and schedules
 npm run check:business
-```
 
-To verify freezing and recovery independently, run this command from the repository root.
-
-```bash
+# Emergency freeze and passkey recovery
 npm run check:recovery
 ```
-
-The check deploys a disposable contract on Stellar Testnet and prints the public transaction hashes. It uses temporary signing keys in memory. To try device passkeys, use the [live application](https://payllar.web.app).
 
 Run the Rust contract tests with the Rust toolchain installed.
 
@@ -258,12 +259,6 @@ The current deployment uses Testnet assets and depends on Stellar Testnet infras
 ## Built for
 
 [Stellar Hacks: Full Orbit](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail)
-
-## Author
-
-**Prisca Chidimma** — [@priscaa40](https://github.com/priscaa40)
-
-Developed with AI-assisted coding tools.
 
 ## License
 
