@@ -2,11 +2,15 @@
 
 **Your business has a plan. Now your payments do too.**
 
-[**Launch Payllar ↗**](https://payllar.web.app) · [Stellar Testnet](https://stellar.expert/explorer/testnet) · [View a transaction](https://stellar.expert/explorer/testnet/tx/29307b49a7b1333d6f0b5e68cd37cf51160732e9351672f3223ac7576d2879cf)
+[**Launch Payllar**](https://payllar.web.app) · [Watch the demo](https://priscaa40.github.io/Payllar/Payllar-Demo.mp4) · [Verify a payment](https://stellar.expert/explorer/testnet/tx/4edf4cf1acae6164c47d754724ae5ac7ed430bf3bc7bea6ddb6d5e5041419d43) · [How to run](#how-to-run)
 
-Payllar helps freelancers, small businesses and teams collect payments, share revenue, save for expenses and pay the people they work with. It runs on **Stellar Testnet** and settles payments in test XLM.
+Payllar helps freelancers, small businesses and teams collect payments, share revenue, save towards financial goals and automate recurring expenses.
+
+You decide how to split each sale and which funds can cover upcoming bills. When a customer pays, your business’s Soroban smart contract distributes the money in a single transaction. It also checks each scheduled payment against the terms you approved.
 
 Use an existing Stellar wallet or create a Payllar wallet. Customers can pay without a Payllar account, and Payllar covers network fees for both sides.
+
+Payllar runs on **[Stellar Testnet](https://stellar.expert/explorer/testnet)**. All payments settle in test XLM.
 
 ## Why Payllar?
 
@@ -14,20 +18,21 @@ Businesses that accept XLM still need to quote prices in familiar currencies, is
 
 When invoices, wallet transfers and expenses live in different places, the owner has to match payments to sales, calculate each share and keep track of upcoming bills. The business needs a way to keep paying people when the owner is offline and to recover access if they lose a device.
 
-With Payllar, you decide where money should go before it arrives. You approve how to split each sale and which funds can cover recurring bills. A smart contract on Stellar carries out those instructions.
+### What happens when a payment fills a savings goal?
 
-### How one payment can cover several commitments
+In the Testnet demo, Honeycrumb Bakery set aside 10% of each sale for a new oven and paid its decorator 20%. An [earlier sale of 940 XLM](https://stellar.expert/explorer/testnet/tx/3088584ea2cfe0951df136f993851a6203689f48f76c399c5eed9da69ac52542) had already put 94 XLM towards the 100 XLM goal.
 
-For example, a studio using a Payllar wallet could split a 1,000 XLM invoice four ways.
+When the next customer [paid 100 XLM](https://stellar.expert/explorer/testnet/tx/4edf4cf1acae6164c47d754724ae5ac7ed430bf3bc7bea6ddb6d5e5041419d43), the contract checked how much the bakery still needed.
 
-| Destination | Allocation | Amount |
-|---|---:|---:|
-| Available balance | 60% | 600 XLM |
-| Business partner | 20% | 200 XLM |
-| Equipment reserve | 15% | 150 XLM |
-| Emergency reserve | 5% | 50 XLM |
+| Destination | Approved share | Amount received |
+|---|---|---:|
+| Oven reserve | 10%, capped at the goal | 6 XLM |
+| Decorator | 20% | 20 XLM |
+| Bakery | 70% plus the unused 4 XLM | 74 XLM |
 
-The customer pays once. The contract distributes all four shares in a single transaction. If the studio uses an external wallet, its 600 XLM goes directly to that address.
+The contract [capped the contribution at the amount still needed](contracts/business/src/lib.rs#L186-L204) and [sent the excess to the bakery](contracts/business/src/lib.rs#L477-L496). The owner didn’t have to adjust the split for this sale.
+
+The bakery also approved a weekly delivery payment. The [15 XLM payout](https://stellar.expert/explorer/testnet/tx/5a7d694969d5bd825d8d80c040fda8faae7020927c501ba23160cd95bb160181) ran as a separate scheduled transaction.
 
 ## Features
 
@@ -150,10 +155,13 @@ If the owner loses their passkey, the browser uses the recovery file to sign a r
 
 ## Verify on Stellar
 
-The following transactions were executed on Stellar Testnet through Payllar.
+The following transactions were executed on Stellar Testnet through Payllar. To reproduce the checks with a new business, see [Testing](#testing).
 
 | Transaction | Explorer |
 |---|---|
+| 940 XLM sale that put 94 XLM towards the oven | [View transaction ↗](https://stellar.expert/explorer/testnet/tx/3088584ea2cfe0951df136f993851a6203689f48f76c399c5eed9da69ac52542) |
+| 100 XLM sale split into 6, 20 and 74 XLM | [View transaction ↗](https://stellar.expert/explorer/testnet/tx/4edf4cf1acae6164c47d754724ae5ac7ed430bf3bc7bea6ddb6d5e5041419d43) |
+| Scheduled 15 XLM delivery payment | [View transaction ↗](https://stellar.expert/explorer/testnet/tx/5a7d694969d5bd825d8d80c040fda8faae7020927c501ba23160cd95bb160181) |
 | Invoice priced at $500 and settled in 4,398.6979854 XLM | [View transaction ↗](https://stellar.expert/explorer/testnet/tx/29307b49a7b1333d6f0b5e68cd37cf51160732e9351672f3223ac7576d2879cf) |
 | First payment through a reusable payment link | [View transaction ↗](https://stellar.expert/explorer/testnet/tx/d139edfe3523310019be8a2b88095de458f92eb5005a6d98f5f47023b3d72d1b) |
 | Second payment through the same payment link | [View transaction ↗](https://stellar.expert/explorer/testnet/tx/257d6cceed00e660ac8c520861b7f13c5f5f2656b7bc1236ef764682ec50cda8) |
@@ -219,30 +227,19 @@ The live application uses the business contract for its payment workflows.
 
 ## Testing
 
-Build the application before running the tests so the HTTP checks can serve the compiled web app.
+After [installing the dependencies](#installation), run the build before the tests so the HTTP checks can serve the compiled web app.
 
-```bash
-npm run build
-npm test
-```
+| Command | What it checks | Submits Testnet transactions |
+|---|---|---|
+| `npm run build` | Builds the web app and compiles the API | No |
+| `npm test` | Runs the server and frontend tests, including HTTP checks | No |
+| `npm run verify:testnet` | Reads the deployed business contract code and recipient accounts | No |
+| `npm run check:business` | Exercises payments, reserves and schedules | Yes |
+| `npm run check:recovery` | Exercises emergency freeze and passkey recovery | Yes |
 
 The Firestore integration test runs when `FIRESTORE_EMULATOR_HOST` points to a running local emulator, such as `127.0.0.1:8787`. Otherwise, the suite skips that test.
 
-Verify the deployed contract code and recipient accounts on Stellar Testnet without submitting transactions.
-
-```bash
-npm run verify:testnet
-```
-
-The next two checks each deploy a disposable business contract on Stellar Testnet. They use temporary signing keys and print public transaction hashes.
-
-```bash
-# Payments, reserves and schedules
-npm run check:business
-
-# Emergency freeze and passkey recovery
-npm run check:recovery
-```
+The two checks that submit transactions each deploy a disposable business contract on Stellar Testnet. They use temporary signing keys and print public transaction hashes.
 
 Run the Rust contract tests with the Rust toolchain installed.
 
